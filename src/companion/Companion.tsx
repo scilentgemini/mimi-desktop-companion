@@ -90,6 +90,7 @@ export function Companion() {
     started: { day: '', n: 0 }, // conversations she started today
     starting: false, // an opener is being written
     app: null as CurrentApp | null, // the app you're in (only with "Notice which app I'm using")
+    quietUntil: 0, // "Quiet for 1 hour" (tray): until when
     locked: false, // screen locked / Mac asleep
     fps: 0,
     forceFps: -1, // dev measuring only (__mimi.s().forceFps = 24): pin her rate; -1 = pick it as usual
@@ -151,6 +152,9 @@ export function Companion() {
     lastChatAt.current = 0;
     setSaid('');
   };
+
+  /** "Quiet for 1 hour" is on: no starting conversations, no wandering or flying over. Your reminders still show. */
+  const quiet = () => Date.now() < s.quietUntil;
 
   /** Her current inner state, for her brain. */
   const innerState = () => {
@@ -302,7 +306,7 @@ export function Companion() {
     for (const a of acts) {
       if ('clip' in a) st?.react(a.clip, true);
       else if ('express' in a) st?.express(a.express, 1800);
-      else if (s.settings.stayPut) continue; // "stay put": her brain may gesture, but she doesn't fly off
+      else if (s.settings.stayPut || quiet()) continue; // staying put or quiet: her brain may gesture, but she doesn't fly off
       else if (a.move === 'come_closer') { obey(10_000); flight.goTo(...besideCursor(), 520 * s.speed); }
       else if (a.move === 'give_space') {
         obey(10_000);
@@ -338,9 +342,9 @@ export function Companion() {
     mimi.notice({ type: 'returned', awayMs }); // her mind: happier, awake, a wave or a hop
     life.feel('returned');
     obey(8_000);
-    if (!s.settings.stayPut) flight.goTo(...besideCursor(), 520 * s.speed); // staying put: she waves from her spot
+    if (!s.settings.stayPut && !quiet()) flight.goTo(...besideCursor(), 520 * s.speed); // staying put: she waves from her spot
     const line = onReturn(awayMs);
-    if (line) say(line);
+    if (line && !quiet()) say(line);
   };
 
   /** Reminders whose time has come: she comes over (unless staying put), waves, and the bubble stays until seen. */
@@ -351,7 +355,8 @@ export function Companion() {
     saveMemory();
     const late = now - Math.min(...due.map((r) => r.due)) > 5 * 60_000;
     const what = due.map((r) => r.what).join(', and ');
-    if (!s.settings.stayPut) {
+    desk.showNow(); // if you hid her for an hour, a reminder you set still comes through
+    if (!s.settings.stayPut && !quiet()) {
       obey(8_000);
       flight.goTo(...besideCursor(), 700 * s.speed);
     }
@@ -581,6 +586,14 @@ export function Companion() {
       desk.onSummon(() => act.current.summon()),
       desk.onCome(() => act.current.come()),
       desk.onSettings((next) => act.current.applySettings({ ...DEFAULT_SETTINGS, ...next })),
+      desk.onQuiet((untilMs) => {
+        const starting = untilMs > Date.now() && !(Date.now() < s.quietUntil);
+        s.quietUntil = untilMs;
+        if (starting) { // she stops where she is, with a little nod: "okay, i'll be quiet"
+          if (flight.mode === 'fly' && Date.now() >= s.orderedUntil) flight.goTo(flight.x, flight.y);
+          stageRef.current?.react('nod', true);
+        }
+      }),
       desk.onApp((a) => {
         if (!a) { s.app = null; return; }
         if (s.app?.name !== a.name) s.app = { name: a.name, kind: kindOf(a.name, a.id), since: Date.now() };
@@ -637,7 +650,7 @@ export function Companion() {
       const step = life.tick({
         now, mood: mood.mood, asleep: mood.asleep, focus: s.focus, idleSec: s.idle, cursor: s.cursor,
         at: { x: flight.x, y: flight.y }, flying: flight.mode === 'fly',
-        screen: { w: innerWidth, h: innerHeight, pad: s.pad }, stayPut: s.settings.stayPut, engaged,
+        screen: { w: innerWidth, h: innerHeight, pad: s.pad }, stayPut: s.settings.stayPut || now < s.quietUntil, engaged,
       });
       if (step?.go) flight.goTo(step.go.x, step.go.y, step.go.speed * s.speed);
       if (step?.clip) {
@@ -655,12 +668,12 @@ export function Companion() {
           now, idleSec: s.idle, focus: s.focus, asleep: mood.asleep, locked: s.locked,
           busy: l.chatOpen || l.replying || !!l.said, company: life.wants.drives.company,
           lastTalkAt: s.lastTalkAt, todayCount: s.started.day === today ? s.started.n : 0,
-          quiet: isQuietApp(s.app?.kind),
+          quiet: isQuietApp(s.app?.kind) || now < s.quietUntil,
         }, memory.dueFollowUps(now).length > 0);
         if (ok) act.current.startTalking();
       }
       // Once a minute, while you're here: anything to say about the time of day?
-      if (n % 60 === 0 && s.idle < 60 && !mood.asleep) {
+      if (n % 60 === 0 && s.idle < 60 && !mood.asleep && now >= s.quietUntil) {
         const line = onTheHour(now);
         if (line) act.current.say(line);
       }

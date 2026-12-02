@@ -28,5 +28,8 @@ contextBridge.exposeInMainWorld('desk', {
   onMemoryWiped: listen('memory-wiped'),
   ollamaStatus: () => ipcRenderer.invoke('mimi:ollama-status'),
   focus: () => ipcRenderer.send('mimi:focus'),
+  showNow: () => ipcRenderer.send('mimi:show-now'),
+  dev: (cmd) => ipcRenderer.invoke('mimi:dev', cmd), // test hook; does nothing in the built app
+  onQuiet: listen('quiet'),
   release: () => ipcRenderer.send('mimi:release'),
 });

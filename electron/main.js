@@ -27,6 +27,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 
 let win = null;
 let tray = null;
+let lastMenu = null; // the tray menu as last built (Electron can't read it back from the tray)
 let hotkey = null; // the shortcut actually registered (null = none / taken by another app)
 
 // --- Settings -------------------------------------------------------------------------------------------------
@@ -81,7 +82,7 @@ function registerHotkey() {
   globalShortcut.unregisterAll();
   hotkey = null;
   if (settings.hotkey === 'off') return;
-  if (globalShortcut.register(settings.hotkey, () => send('summon'))) hotkey = settings.hotkey;
+  if (globalShortcut.register(settings.hotkey, summon)) hotkey = settings.hotkey;
 }
 
 /** 'CommandOrControl+Shift+Space' → '⌘⇧Space' on a Mac, 'Ctrl+Shift+Space' elsewhere. */
@@ -124,6 +125,7 @@ function createWindow() {
   win.webContents.on('did-finish-load', () => {
     send('screen', bounds());
     send('settings', settings); // also after a dev reload, so she keeps your choices
+    send('quiet', quietUntil);
   });
   win.on('blur', () => send('blur'));
   win.on('closed', () => { win = null; });
@@ -358,6 +360,55 @@ function stopWatchingApps() {
 
 // --- Page → OS ------------------------------------------------------------------------------------------------
 ipcMain.on('mimi:clickable', (_e, on) => win?.setIgnoreMouseEvents(!on, { forward: true }));
+// --- Quiet / hide for an hour (tray) --------------------------------------------------------------------------
+// For calls, screen sharing and presenting: things she can't detect on her own (a call in a browser looks like
+// browsing). Kept here, not in settings: an hour-long pause shouldn't survive a restart.
+const HOUR = 60 * 60_000;
+let quietUntil = 0, hiddenUntil = 0, quietTimer = null, hideTimer = null;
+const until = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+/** Quiet: she stays visible but doesn't start conversations, wander or fly over; reminders still show, in place. */
+function setQuiet(on) {
+  clearTimeout(quietTimer);
+  quietUntil = on ? Date.now() + HOUR : 0;
+  if (on) quietTimer = setTimeout(() => setQuiet(false), HOUR);
+  send('quiet', quietUntil);
+  trayMenu();
+}
+
+/** Hidden: her window is gone (and stops drawing). She comes back early for a reminder or when you call her. */
+function setHidden(on) {
+  clearTimeout(hideTimer);
+  hiddenUntil = on ? Date.now() + HOUR : 0;
+  if (on) {
+    hideTimer = setTimeout(() => setHidden(false), HOUR);
+    win?.hide();
+  } else {
+    win?.showInactive(); // back without stealing focus from what you're doing
+  }
+  trayMenu();
+}
+ipcMain.on('mimi:show-now', () => { if (hiddenUntil) setHidden(false); }); // a reminder is due
+// Dev only (npm run dev): the same actions as the tray items, for testing without clicking the menu bar.
+ipcMain.handle('mimi:dev', (_e, cmd) => {
+  if (!DEV_URL) return null;
+  if (cmd === 'quiet-on') setQuiet(true);
+  if (cmd === 'quiet-off') setQuiet(false);
+  if (cmd === 'hide') setHidden(true);
+  if (cmd === 'show') setHidden(false);
+  return { quietUntil, hiddenUntil, visible: !!win?.isVisible(), menu: lastMenu?.items.slice(0, 4).map((i) => i.label) };
+});
+
+/** Summon shortcut / "Talk to Mimi": wanting to talk ends a hide. */
+function summon() {
+  if (hiddenUntil) setHidden(false);
+  send('summon');
+}
+function callOver() {
+  if (hiddenUntil) setHidden(false);
+  send('come');
+}
+
 ipcMain.on('mimi:focus', () => {
   if (!win) return;
   if (process.platform === 'darwin') app.focus({ steal: true }); // she's a menu-bar app: take the keyboard explicitly
@@ -402,9 +453,15 @@ function trayMenu() {
     label, type: 'radio', checked: settings[key] === value, click: () => setSetting(key, value),
   }));
   const taken = settings.hotkey !== 'off' && !hotkey; // chosen, but another app already owns it
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Talk to Mimi', accelerator: hotkey ?? undefined, registerAccelerator: false, click: () => send('summon') },
-    { label: 'Call her over', click: () => send('come') },
+  tray.setContextMenu(lastMenu = Menu.buildFromTemplate([
+    { label: 'Talk to Mimi', accelerator: hotkey ?? undefined, registerAccelerator: false, click: summon },
+    { label: 'Call her over', click: callOver },
+    quietUntil
+      ? { label: `Quiet until ${until(quietUntil)} · end now`, click: () => setQuiet(false) }
+      : { label: 'Quiet for 1 hour', click: () => setQuiet(true) },
+    hiddenUntil
+      ? { label: `Hidden until ${until(hiddenUntil)} · show now`, click: () => setHidden(false) }
+      : { label: 'Hide for 1 hour', click: () => setHidden(true) },
     { type: 'separator' },
     { label: 'Style', submenu: radio('style') },
     { label: 'Brain', submenu: [...radio('brain'), { type: 'separator' }, { label: `local model: ${settings.localModel}`, enabled: false }] },
@@ -464,6 +521,6 @@ app.whenReady().then(() => {
   trayMenu();
 });
 
-app.on('second-instance', () => send('come'));
+app.on('second-instance', callOver);
 app.on('will-quit', () => { globalShortcut.unregisterAll(); appWatch?.stop(); });
 app.on('window-all-closed', () => app.quit());

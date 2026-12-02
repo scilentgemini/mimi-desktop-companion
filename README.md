@@ -95,7 +95,9 @@ Click her icon in the menu bar / tray:
 | **Stay put** | she stays in her spot (still floating gently); she only moves when you drag her or call her |
 | **Show her thoughts** | a small card with what she wants, what she's doing, and why |
 
-Also there: **Talk to Mimi**, **Call her over**, and **Goodbye, Mimi** (quit). Your choices are saved and kept
+Also there: **Talk to Mimi**, **Call her over**, **Quiet for 1 hour** (for calls, screen sharing or presenting: she
+won't start conversations, wander or fly over, but reminders you set still show), **Hide for 1 hour** (she's gone,
+and comes back early for a reminder or when you call her), and **Goodbye, Mimi** (quit). Your choices are saved and kept
 between restarts.
 
 ## Privacy
@@ -122,7 +124,9 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   `ollama pull bonsai-2:4b`.
 - **The shortcut does nothing.** Another app may already use it. Pick a different one under
   Tray → Summon shortcut; the menu tells you when one is taken.
-- **She's in the way.** Drag her somewhere else, turn on **Stay put**, or make her **Small**.
+- **She's in the way.** Drag her somewhere else, turn on **Stay put**, or make her **Small**. In a meeting or
+  presenting: **Quiet for 1 hour** or **Hide for 1 hour**. (She stays quiet by herself in call apps like Zoom when
+  *Notice which app I'm using* is on, but she can't tell a call in a browser tab from browsing.)
 - **The first reply is slow.** The model loads into memory on the first message (a few seconds), then replies take
   about 3–4 seconds: she first checks whether there's something to remember, then answers.
 - **She says her memory file was damaged.** It couldn't be read (often a typo after editing it by hand), so she

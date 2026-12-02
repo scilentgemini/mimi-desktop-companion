@@ -34,6 +34,10 @@ export type Desk = {
   memorySave(data: MemoryData): void;
   onMemoryWiped: On<void>;
   focus(): void;
+  /** Bring her back if she's hidden ("Hide for 1 hour"): a reminder is due. */
+  showNow(): void;
+  /** "Quiet for 1 hour": the time it ends (ms), or 0 when not quiet. */
+  onQuiet: On<number>;
   release(): void;
 };
 
@@ -42,7 +46,7 @@ const stub: Desk = {
   platform: 'web',
   onScreen: none, onCursor: none, onActivity: none, onAway: none, onBack: none,
   onSummon: none, onCome: none, onBlur: none, onSettings: none, onApp: none, appNow: async () => null,
-  setClickable: () => {}, focus: () => {}, release: () => {},
+  setClickable: () => {}, focus: () => {}, release: () => {}, showNow: () => {}, onQuiet: none,
   ollama: async () => ({ error: 'ollama-unreachable' }), // a plain browser has no main process to ask
   ollamaStatus: async () => ({ running: false, hasModel: false }),
   memoryLoad: async () => null, memorySave: () => {}, onMemoryWiped: none,
