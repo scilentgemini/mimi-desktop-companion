@@ -314,6 +314,17 @@ function reportApp(name, id) {
   currentApp = { name, id };
   send('app', currentApp);
 }
+/**
+ * `lsappinfo info -only name -only bundleid` → [name, bundle id]. Its wording differs between macOS versions:
+ * `"Brave Browser" … bundleID="com.brave.Browser"` here, `"LSDisplayName"="Finder"` + `"CFBundleIdentifier"="…"` on
+ * others (found by the CI smoke test, which reported the app as "LSDisplayName").
+ */
+function parseAppInfo(out) {
+  const name = out.match(/"(?:LSDisplayName|name)"\s*=\s*"([^"]*)"/i)?.[1] ?? out.match(/^"([^"]+)"(?!\s*=)/m)?.[1];
+  const id = out.match(/"?(?:CFBundleIdentifier|bundleID)"?\s*=\s*"([^"]*)"/i)?.[1] ?? '';
+  return [name, id];
+}
+
 function watchApps() {
   if (appWatch) return;
   if (process.platform === 'darwin') {
@@ -321,7 +332,7 @@ function watchApps() {
       if (e1 || !asn.trim()) return;
       execFile('/usr/bin/lsappinfo', ['info', '-only', 'name', '-only', 'bundleid', asn.trim()], (e2, out) => {
         if (e2) return;
-        reportApp(out.match(/^"([^"]+)"/m)?.[1], out.match(/bundleID="([^"]+)"/)?.[1] ?? '');
+        reportApp(...parseAppInfo(out));
       });
     });
     const timer = setInterval(check, 2000);
