@@ -37,7 +37,9 @@ export class OllamaEngine implements Engine {
       tools: [{ type: 'function', function: ACT_TOOL }],
       think: false, // her replies are short; thinking roughly doubled the wait for no visible gain
       keep_alive: '30m', // stay loaded between messages: the first reply after a cold start takes ~2–3 s
-      options: { temperature: this.temperature() },
+      // She only ever shows two sentences (tidy() trims the rest), so let the model stop early: ~100 tokens is
+      // plenty for two short sentences and saves the time it would spend writing paragraphs nobody sees.
+      options: { temperature: this.temperature(), num_predict: 100 },
     });
     if (r.error) throw new Error(r.error);
     const { text, acts } = tidy(r.message?.content ?? '');

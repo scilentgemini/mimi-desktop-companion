@@ -25,6 +25,10 @@ export interface MimiStage {
   setPose(pose: Partial<{ spin: number; lean: number; tip: number; lift: number; follow: number; vx: number; vy: number; moving: boolean }>): void;
   /** True when this window point is on her body (raycast against her meshes). */
   hitTest(clientX: number, clientY: number): boolean;
+  /** Her look: '3d' (default) or 'pixel' (pixel art drawn from the same live body). */
+  setStyle(style: '3d' | 'pixel'): void;
+  /** Pixel mode: CSS pixels per art pixel (0 in 3D), so a host can move her in whole art pixels. */
+  pixelSize(): number;
   /** Cap how often she's drawn (frames per second); 120+ = every screen refresh, 0 = stop drawing. */
   setFps(fps: number): void;
   /** Look at a window point, even far outside her canvas. */

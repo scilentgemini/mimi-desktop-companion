@@ -3,6 +3,7 @@
 // the code that uses it. To add a choice: add it to the menu in main.js and give it a value below.
 
 export type Settings = {
+  style: '3d' | 'pixel'; // her look: the 3D body, or pixel art drawn from it (src/body/pixel.js)
   brain: 'local' | 'tiny'; // who answers when you talk to her (src/brain/engines.ts)
   localModel: string; // the Ollama model for 'local'
   size: 'small' | 'medium' | 'large';
@@ -14,6 +15,7 @@ export type Settings = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
+  style: '3d',
   brain: 'local', localModel: 'bonsai-2:4b',
   size: 'medium', speed: 'normal', personality: 'balanced', replies: 'normal', stayPut: false, showThoughts: false,
 };

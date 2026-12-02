@@ -33,6 +33,7 @@ let hotkey = null; // the shortcut actually registered (null = none / taken by a
 // on a Mac, %APPDATA%\mimi\settings.json on Windows), so they survive restarts. Only choice *names* live here;
 // what "large" or "zippy" means is in src/companion/settings.ts. To add one: a list here + a value there.
 const CHOICES = {
+  style: [['3d', '3D'], ['pixel', 'Pixel art']],
   brain: [['local', 'Local model (Ollama)'], ['tiny', 'Her own little brain']],
   size: [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']],
   speed: [['calm', 'Calm'], ['normal', 'Normal'], ['zippy', 'Zippy']],
@@ -40,6 +41,7 @@ const CHOICES = {
   replies: [['careful', 'Careful'], ['normal', 'Normal'], ['playful', 'Playful']],
 };
 const DEFAULTS = {
+  style: '3d',
   brain: 'local', localModel: 'bonsai-2:4b',
   size: 'medium', speed: 'normal', personality: 'balanced', replies: 'normal',
   stayPut: false, showThoughts: false, hotkey: HOTKEYS[0], startAtLogin: false,
@@ -245,6 +247,7 @@ function trayMenu() {
     { label: 'Talk to Mimi', accelerator: hotkey ?? undefined, registerAccelerator: false, click: () => send('summon') },
     { label: 'Call her over', click: () => send('come') },
     { type: 'separator' },
+    { label: 'Style', submenu: radio('style') },
     { label: 'Brain', submenu: [...radio('brain'), { type: 'separator' }, { label: `local model: ${settings.localModel}`, enabled: false }] },
     { label: 'Size', submenu: radio('size') },
     { label: 'Speed', submenu: radio('speed') },

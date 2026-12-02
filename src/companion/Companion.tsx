@@ -267,6 +267,7 @@ export function Companion() {
     s.pad = Math.round(s.size * 0.38);
     s.speed = SPEED[next.speed];
     life.wants.impulsiveness = IMPULSE[next.personality];
+    stageRef.current?.setStyle(next.style);
     if (bodyRef.current) {
       bodyRef.current.style.width = bodyRef.current.style.height = `${s.size}px`;
       stageRef.current?.resize(true); // her drawing buffer follows the new size
@@ -348,7 +349,11 @@ export function Companion() {
       const f = flight.step((now - last) / 1000, asleep);
       last = now;
       const body = bodyRef.current;
-      if (body) body.style.transform = `translate3d(${f.x - SIZE / 2}px, ${f.y - SIZE / 2 + f.bob}px, 0)`;
+      // Pixel art glides smoothly but always lands on a whole screen pixel: placed between two, the sprite would be
+      // blurred by the compositor. (Snapping to whole *art* pixels instead looked steppy.)
+      const grid = stageRef.current?.pixelSize() ? 1 / (window.devicePixelRatio || 1) : 0;
+      const snap = (v: number) => (grid ? Math.round(v / grid) * grid : v);
+      if (body) body.style.transform = `translate3d(${snap(f.x - SIZE / 2)}px, ${snap(f.y - SIZE / 2 + f.bob)}px, 0)`;
       // Bubble beside her head, on the side with more room; kept on screen.
       const b = bubbleRef.current;
       if (b) {
@@ -470,6 +475,7 @@ export function Companion() {
     stageRef.current = st;
     mimi.viewProps.onStage(st);
     if (!st) return;
+    st.setStyle(s.settings.style); // settings can arrive before her body has loaded
     const line = onReturn(0); // first start of the day in the morning: "good morning!"
     if (line) {
       st.react('wave');

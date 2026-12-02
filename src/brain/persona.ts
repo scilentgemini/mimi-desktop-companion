@@ -51,6 +51,11 @@ export const ACT_TOOL = {
   },
 } as const;
 
+/** Her bubble holds at most this many sentences: small models ramble even when asked not to. */
+export const MAX_SENTENCES = 2;
+/** Fallback cap for one endless sentence (characters), cut at a word. */
+const MAX_CHARS = 200;
+
 const CLIPS = new Set(['wave', 'hop', 'nod', 'ear_wiggle', 'look_around', 'think']);
 const EXPRESS = new Set(['happy', 'wide']);
 const MOVES = new Set(['come_closer', 'give_space', 'explore']);
@@ -66,8 +71,8 @@ export function toActs(args: unknown): BodyAct[] {
 }
 
 /**
- * Tidy a model's text for her bubble: emoji go (she has a face for that), and "*hop*"-style stage directions
- * become real acts instead of words.
+ * Tidy a model's text for her bubble: emoji go (she has a face for that), "*hop*"-style stage directions become
+ * real acts instead of words, line breaks become spaces, and only her first MAX_SENTENCES sentences are kept.
  */
 export function tidy(text: string): { text: string; acts: BodyAct[] } {
   const acts: BodyAct[] = [];
@@ -77,6 +82,24 @@ export function tidy(text: string): { text: string; acts: BodyAct[] } {
     return '';
   });
   t = t.replace(/\p{Extended_Pictographic}|️|‍/gu, '');
-  t = t.replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,!?])/g, '$1').trim();
-  return { text: t, acts };
+  t = t.replace(/\s+/g, ' ').replace(/\s+([.,!?])/g, '$1').trim(); // paragraphs → one line
+  return { text: firstSentences(t), acts };
+}
+
+/**
+ * Her first MAX_SENTENCES sentences. A sentence ends at . ! or ? followed by a space (a run like "?!" or
+ * "..." counts as one ending). If the model was cut off mid-sentence, that unfinished piece is dropped when there's a
+ * complete sentence before it. If two don't fit in MAX_CHARS she keeps one; only one endless sentence is cut at a
+ * word, with "…".
+ */
+function firstSentences(t: string): string {
+  // Split only where an ending is followed by a space, so "mauveine.tech" or "3.5" stay in one piece.
+  const sentences = t.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  const complete = sentences.filter((s) => /[.!?]$/.test(s));
+  const pool = (complete.length ? complete : sentences).slice(0, MAX_SENTENCES);
+  // Drop whole sentences from the end until it fits; only a single too-long sentence gets cut with "…".
+  while (pool.length > 1 && pool.join(' ').length > MAX_CHARS) pool.pop();
+  const keep = pool.join(' ');
+  if (keep.length <= MAX_CHARS) return keep;
+  return `${keep.slice(0, MAX_CHARS).replace(/\s+\S*$/, '')}…`;
 }

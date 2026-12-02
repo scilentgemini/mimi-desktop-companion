@@ -12,6 +12,7 @@ chat with her.
 - 💤 **She gets tired.** Leave your computer and she drifts to a corner for a nap, then wakes up when you're back.
 - 💬 **She talks.** Click her or press a shortcut and type. She answers with a small language model running
   **on your own computer**, and waves, hops or flies over when it fits.
+- 👾 **3D or pixel art.** Switch her to a pixel-art sprite from the menu: same Mimi, same gestures and moods.
 - 🫳 **Pick her up.** Drag her anywhere, or throw her and watch her glide, bump off the screen edge and catch
   herself.
 
@@ -72,6 +73,7 @@ Click her icon in the menu bar / tray:
 
 | Setting | Choices |
 |---|---|
+| **Style** | 3D · Pixel art (her live 3D body, redrawn as a crisp pixel-art sprite) |
 | **Brain** | Local model (Ollama) · Her own little brain |
 | **Size** | Small · Medium · Large |
 | **Speed** | Calm · Normal · Zippy |

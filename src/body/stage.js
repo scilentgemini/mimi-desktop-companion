@@ -1,10 +1,12 @@
 // Mimi's body: plain three.js, framework-free. A COPY of mauveine.tech resources/js/mimi/stage.js (23 Oct 2026);
 // the site's original is untouched and still in use there. Added in this copy: dispose(), react(name, interrupt),
-// glow(), drowsy(), and for the desktop body: hitTest(), lookAt(), setFps(), the dragSpin option.
+// glow(), drowsy(), and for the desktop body: hitTest(), lookAt(), setFps(), setStyle() (3D or pixel art, see
+// pixel.js), the dragSpin option.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createFace } from './face.js';
+import { createPixelLook, GRADIENT } from './pixel.js';
 
 const DEG = Math.PI / 180;
 const LIMITS = { head: { yaw: 50, pitch: 20 }, torso: { yaw: 30, pitch: 12 }, eyes: { yaw: 10, pitch: 8 } };
@@ -12,6 +14,8 @@ const SHARE = { head: 0.6, torso: 0.15 };
 const REACTIONS = ['wave', 'hop', 'nod', 'ear_wiggle'];
 const HAPPY_CLIPS = { wave: 2600, hop: 1500 };   // clips that get the happy (^ ^) eyes, and for how long (ms)
 const SLEEP_AFTER = 75000;                        // ms without any input before she dozes off (only where allowed)
+const PIXEL_SPRITE = 116;                         // pixel art: her square sprite, in art pixels (she's ~64 of them tall)
+const PIXEL_FPS = 0;                              // pixel art frame cap: 0 = smooth, same rates as 3D; 12 = "on twos" like hand-drawn sprites
 
 /**
  * @param {HTMLElement} host   fixed element the canvas lives in (moved around by GSAP)
@@ -31,7 +35,8 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     // Supersample on 1x screens (one mesh, cheap) so her edges stay clean; keep phones at 1.5.
     const coarse = window.matchMedia('(pointer: coarse)').matches;
-    renderer.setPixelRatio(coarse ? Math.min(window.devicePixelRatio, 1.5) : Math.min(2, Math.max(window.devicePixelRatio, 1.5)));
+    const PIXEL_RATIO = coarse ? Math.min(window.devicePixelRatio, 1.5) : Math.min(2, Math.max(window.devicePixelRatio, 1.5));
+    renderer.setPixelRatio(PIXEL_RATIO);
     // Khronos PBR Neutral keeps the baked stone colour true; AgX washed her out to a flat grey.
     renderer.toneMapping = THREE.NeutralToneMapping;
     renderer.toneMappingExposure = 0.95;
@@ -61,6 +66,11 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     const fill = new THREE.DirectionalLight(0xe9ecff, 0.22);
     fill.position.set(0.6, 0.25, 0.4);
     scene.add(fill);
+    // Pixel art only: toon materials ignore the soft studio light that normally fills her shadow side (the
+    // environment), so this flat light stands in for it. Off in 3D, where it would wash her out.
+    const pixelAmbient = new THREE.AmbientLight(0xffffff, 0.3);
+    pixelAmbient.visible = false;
+    scene.add(pixelAmbient);
 
     const floor = new THREE.Mesh(new THREE.CircleGeometry(0.6, 64), new THREE.ShadowMaterial({ opacity: 0.16 }));
     floor.rotation.x = -Math.PI / 2;
@@ -158,6 +168,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
             if (o.isBone) bones[o.name] = o;
         });
         face = createFace(model, { reduced });
+        applyLook(); // the style may have been chosen before her model finished loading
         mixer = new THREE.AnimationMixer(model);
         const eyeTrack = /^eye[LR]\.(scale|position)$/;
         for (const c of gltf.animations) {
@@ -255,7 +266,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     const SOLID = 80; // alpha out of 255: her body is ~255, the soft floor shadow stays below ~45
     function hitTest(clientX, clientY) {
         if (!model) return false;
-        const r = host.getBoundingClientRect();
+        const r = renderer.domElement.getBoundingClientRect();
         const u = (clientX - r.left) / r.width, v = (clientY - r.top) / r.height;
         if (u < 0 || u > 1 || v < 0 || v > 1) { probe.hit = false; probe.want = false; return false; }
         probe.x = u; probe.y = v; probe.want = true;      // read on the next frame
@@ -297,6 +308,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     // buffer follows with a little hysteresis: re-allocating every frame would stutter, and scaling one
     // big buffer down with CSS is what made her look pixelated when docked.
     let bufW = 0, bufH = 0, lastResize = 0;
+    let style = '3d', pixel = null, artPx = 0;   // artPx: how many CSS pixels one art pixel covers (pixel mode)
     function resize(force = false) {
         const w = host.clientWidth, h = host.clientHeight;
         if (!w || !h) return;
@@ -304,9 +316,71 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
         const now = performance.now();
         if (!force && (off < 0.002 || (off < 0.12 && now - lastResize < 140))) return;
         bufW = w; bufH = h; lastResize = now;
-        renderer.setSize(w, h, false);
-        camera.aspect = w / h;
+        const c = renderer.domElement;
+        if (style === 'pixel') {
+            // A small square sprite, scaled up by a WHOLE number of screen pixels so every art pixel is the same
+            // size (a 3.4x scale would make some pixels 3 wide and some 4: wobbly). The canvas is centred in the
+            // host and may be a pixel or two smaller than it.
+            const dpr = window.devicePixelRatio || 1;
+            const screenPx = Math.round(Math.min(w, h) * dpr);
+            const k = Math.max(1, Math.round(screenPx / PIXEL_SPRITE));   // screen pixels per art pixel
+            const n = Math.floor(screenPx / k);                             // sprite size in art pixels
+            renderer.setPixelRatio(1);
+            renderer.setSize(n, n, false);
+            pixel.setSize(n);
+            artPx = k / dpr;
+            const css = n * artPx;
+            Object.assign(c.style, {
+                width: `${css}px`, height: `${css}px`, imageRendering: 'pixelated',
+                marginLeft: `${(w - css) / 2}px`, marginTop: `${(h - css) / 2}px`,
+            });
+            camera.aspect = 1;
+        } else {
+            renderer.setPixelRatio(PIXEL_RATIO);
+            renderer.setSize(w, h, false);
+            Object.assign(c.style, { width: '100%', height: '100%', imageRendering: '', marginLeft: '0', marginTop: '0' });
+            artPx = 0;
+            camera.aspect = w / h;
+        }
         camera.updateProjectionMatrix();
+    }
+
+    /** '3d' (her normal look) or 'pixel' (pixel art, see pixel.js). Everything else about her stays the same. */
+    function setStyle(next) {
+        if (next === style) return;
+        style = next === 'pixel' ? 'pixel' : '3d';
+        if (style === 'pixel' && !pixel) pixel = createPixelLook(renderer, scene, camera, { hide: [floor] });
+        applyLook();
+        resize(true);
+    }
+
+    // Flat cel shading for pixel art: her realistic (PBR) material is swapped for a toon one that has only the
+    // 2–3 flat tones in pixel.js GRADIENT. Same colour texture and the same eye-glow patch from face.js (its
+    // onBeforeCompile), so her glow and expressions keep working. The stone grain (normal map) is left out:
+    // at sprite size it only made noisy pixels.
+    const looks = new Map(); // mesh → { pbr, toon }
+    // Toon lighting needs its own strengths: it skips the studio light, so the key light carries everything.
+    // Worked out so her three flat bands (pixel.js GRADIENT: 43% / 75% / 100% of the key light, plus the ambient)
+    // land on the palette's stone shade / stone / highlight. 3D keeps the original 1.35.
+    const KEY_3D = key.intensity, KEY_PIXEL = 3.9;
+    function applyLook() {
+        pixelAmbient.visible = style === 'pixel';
+        key.intensity = style === 'pixel' ? KEY_PIXEL : KEY_3D;
+        model?.traverse((o) => {
+            if (!o.isMesh) return;
+            if (!looks.has(o)) {
+                const pbr = o.material;
+                const toon = new THREE.MeshToonMaterial({
+                    map: pbr.map, color: pbr.color, gradientMap: GRADIENT,
+                    emissive: pbr.emissive, emissiveMap: pbr.emissiveMap, emissiveIntensity: pbr.emissiveIntensity,
+                    transparent: pbr.transparent, alphaTest: pbr.alphaTest, side: pbr.side,
+                });
+                toon.onBeforeCompile = pbr.onBeforeCompile; // face.js glow
+                looks.set(o, { pbr, toon });
+            }
+            const m = looks.get(o);
+            o.material = style === 'pixel' ? m.toon : m.pbr;
+        });
     }
     window.addEventListener('resize', () => resize(true));
     resize(true);
@@ -326,7 +400,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     }
     renderer.setAnimationLoop((now) => {
         if (!visible || !mixer || paused) return;
-        const gap = Math.max(frameMs, asleep ? 50 : 0);
+        const gap = Math.max(frameMs, asleep ? 50 : 0, style === 'pixel' && PIXEL_FPS ? 1000 / PIXEL_FPS : 0);
         if (gap && now - lastFrame < gap - 2) return;   // -2 ms: a 120 Hz tick that's a hair early still counts
         lastFrame = now;
         resize();
@@ -420,7 +494,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
                 addModelRot(bone, mq, 0, C(a.b, -0.3, 0.6) * w, C(a.s, -0.25, 0.9) * w * (side === 'L' ? 1 : -1));
             }
         }
-        renderer.render(scene, camera);
+        if (style === 'pixel') pixel.render(); else renderer.render(scene, camera);
         readProbe(); // must be in the same task as render: after it, the browser may clear the drawing buffer
     });
 
@@ -464,6 +538,8 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     /** Stop rendering and free the GPU (React unmount). */
     function dispose() {
         disposed = true;
+        pixel?.dispose();
+        for (const { toon } of looks.values()) toon.dispose();
         renderer.setAnimationLoop(null);
         clearTimeout(blinkTimer);
         clearTimeout(sleepTimer);
@@ -474,6 +550,9 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
 
     return {
         dispose, react, resize, setPose, setTravelling, think, attend, pointAt, setSleepAllowed, hitTest, lookAt, setFps,
+        setStyle,
+        /** Pixel mode: CSS pixels per art pixel, so a host can move her in whole art pixels. 0 in 3D. */
+        pixelSize: () => artPx,
         express: (name, ms) => face?.express(name, ms),
         glow: (v) => face?.glow(v),
         drowsy: (v) => face?.drowsy(v),
