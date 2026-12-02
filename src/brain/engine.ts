@@ -17,6 +17,8 @@ export type InnerState = {
   drives?: Drives;
   doing?: string; // 'exploring', 'resting'…
   youBusy: boolean; // you've been typing steadily
+  /** Which app they're in, as a sentence (apps.ts appNote), only if they've allowed her to notice. */
+  app?: string;
   now: Date;
 };
 

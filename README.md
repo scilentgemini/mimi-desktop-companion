@@ -14,6 +14,8 @@ chat with her.
   **on your own computer**, and waves, hops or flies over when it fits.
 - 🧠 **She remembers you.** Your name, things you tell her ("i have a big deadline friday"), and later she asks how
   it went. Now and then, when you're around but not busy, she starts a little conversation herself.
+- 🖥️ **She can notice what you're up to** (optional). Turn it on and she knows which app you're in, just its name:
+  "how's the coding going?" after a while in your editor, and never a peep during a call or presentation.
 - 📝 **She keeps things for you.** "remind me at 3 to call the printer", "note: the client wants mauve",
   "add coffee beans to my list". Reminders pop up at the right time, even while you're in another app.
 - 👾 **3D or pixel art.** Switch her to a pixel-art sprite from the menu: same Mimi, same gestures and moods.
@@ -89,6 +91,7 @@ Click her icon in the menu bar / tray:
 | **Replies** | Careful · Normal · Playful |
 | **Summon shortcut** | a few options, or none |
 | **Her memory** | open her memory file · forget everything |
+| **Notice which app I'm using** | off by default; when on, she knows the name of the app in front (nothing else) |
 | **Stay put** | she stays in her spot (still floating gently); she only moves when you drag her or call her |
 | **Show her thoughts** | a small card with what she wants, what she's doing, and why |
 
@@ -102,6 +105,9 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   locked, and a rough *"busy typing"* signal. That signal only means "there was input while the cursor stood
   still": she never learns **which** keys you press, and nothing you type outside her chat bubble reaches her.
 - **What she can't do:** see your screen, read other apps or windows, or access your files.
+- **Which app you're in** only if you turn on *Notice which app I'm using*: then she learns the app's **name**
+  (e.g. "Figma"), never window titles or contents. On a Mac this uses the built-in `lsappinfo` tool and needs no
+  permission. Turn it off and she forgets which app you were in.
 - **Her chat** goes only to the language model on your own machine (Ollama, at `localhost`), or to her own little
   brain.
 - **What she remembers about you** (your name, what you told her, notes, to-dos, reminders) is a plain file,

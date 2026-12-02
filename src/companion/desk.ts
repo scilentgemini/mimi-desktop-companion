@@ -20,6 +20,10 @@ export type Desk = {
   onCome: On<void>;
   onBlur: On<void>;
   onSettings: On<Partial<Settings>>;
+  /** The app in front changed (only while "Notice which app I'm using" is on); null = she stopped noticing. */
+  onApp: On<{ name: string; id: string } | null>;
+  /** The app in front right now (null when she isn't noticing apps), for a page that just loaded. */
+  appNow(): Promise<{ name: string; id: string } | null>;
   setClickable(on: boolean): void;
   /** One chat request to the local Ollama server, through the main process. */
   ollama(body: object): Promise<OllamaChatResponse>;
@@ -36,7 +40,7 @@ const none: On<never> = () => () => {};
 const stub: Desk = {
   platform: 'web',
   onScreen: none, onCursor: none, onActivity: none, onAway: none, onBack: none,
-  onSummon: none, onCome: none, onBlur: none, onSettings: none,
+  onSummon: none, onCome: none, onBlur: none, onSettings: none, onApp: none, appNow: async () => null,
   setClickable: () => {}, focus: () => {}, release: () => {},
   ollama: async () => ({ error: 'ollama-unreachable' }), // a plain browser has no main process to ask
   ollamaStatus: async () => ({ running: false, hasModel: false }),

@@ -12,12 +12,13 @@ export type Settings = {
   replies: 'careful' | 'normal' | 'playful';
   stayPut: boolean;
   showThoughts: boolean;
+  noticeApps: boolean; // she knows which app you're using (name only); off by default
 };
 
 export const DEFAULT_SETTINGS: Settings = {
   style: '3d',
   brain: 'local', localModel: 'bonsai-2:4b',
-  size: 'medium', speed: 'normal', personality: 'balanced', replies: 'normal', stayPut: false, showThoughts: false,
+  size: 'medium', speed: 'normal', personality: 'balanced', replies: 'normal', stayPut: false, showThoughts: false, noticeApps: false,
 };
 
 /** Her canvas on screen, px. */

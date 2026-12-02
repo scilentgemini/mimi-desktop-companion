@@ -5,6 +5,7 @@
 // Dev:   npm run dev          (Vite dev server + this, with hot reload of the page)
 // Built: npm run build && npm start
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, screen, shell, Tray } from 'electron';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -45,6 +46,7 @@ const DEFAULTS = {
   brain: 'local', localModel: 'bonsai-2:4b',
   size: 'medium', speed: 'normal', personality: 'balanced', replies: 'normal',
   stayPut: false, showThoughts: false, hotkey: HOTKEYS[0], startAtLogin: false,
+  noticeApps: false, // off until you switch it on: she doesn't look at what you're doing unless you want her to
 };
 let settings = { ...DEFAULTS };
 const settingsFile = () => join(app.getPath('userData'), 'settings.json');
@@ -67,6 +69,7 @@ function setSetting(key, value) {
   if (key === 'hotkey') registerHotkey();
   if (key === 'startAtLogin') app.setLoginItemSettings({ openAtLogin: value });
   if (key === 'brain' && value === 'local') warmUp();
+  if (key === 'noticeApps') (value ? watchApps() : stopWatchingApps());
   send('settings', settings);
   trayMenu(); // radio marks and the shortcut shown next to "Talk to Mimi"
 }
@@ -235,6 +238,76 @@ function warmUp() {
     .catch(() => {}); // no Ollama: she'll fall back to her own brain when you talk to her
 }
 
+// --- Which app you're using (opt-in: Tray → "Notice which app I'm using") -----------------------------------------
+// Only the app's NAME and id ("Visual Studio Code", com.microsoft.VSCode), never window titles or contents, and
+// only sent to her page, never anywhere else. Sent when it changes.
+//   macOS: the built-in `lsappinfo` tool, no permission needed, ~6 ms a check, every 2 s.
+//   Windows: one small PowerShell process that reports the foreground window's program as it changes.
+let appWatch = null; // { stop() }
+let lastApp = '';
+let currentApp = null; // { name, id }: what the page gets when it asks (after loading, it may miss the last change)
+ipcMain.handle('mimi:app-now', () => (appWatch ? currentApp : null));
+function reportApp(name, id) {
+  name = (name || '').trim();
+  if (!name || /^(electron|mimi)$/i.test(name) || id === 'com.github.Electron') return; // that's her (or the dev shell)
+  const key = `${name}|${id}`;
+  if (key === lastApp) return;
+  lastApp = key;
+  currentApp = { name, id };
+  send('app', currentApp);
+}
+function watchApps() {
+  if (appWatch) return;
+  if (process.platform === 'darwin') {
+    const check = () => execFile('/usr/bin/lsappinfo', ['front'], (e1, asn) => {
+      if (e1 || !asn.trim()) return;
+      execFile('/usr/bin/lsappinfo', ['info', '-only', 'name', '-only', 'bundleid', asn.trim()], (e2, out) => {
+        if (e2) return;
+        reportApp(out.match(/^"([^"]+)"/m)?.[1], out.match(/bundleID="([^"]+)"/)?.[1] ?? '');
+      });
+    });
+    const timer = setInterval(check, 2000);
+    check();
+    appWatch = { stop: () => clearInterval(timer) };
+  } else if (process.platform === 'win32') {
+    const script = `
+      Add-Type @"
+      using System; using System.Runtime.InteropServices;
+      public class Fg { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+                        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); }
+"@
+      $last = ''
+      while ($true) {
+        $p = 0; [void][Fg]::GetWindowThreadProcessId([Fg]::GetForegroundWindow(), [ref]$p)
+        try { $pr = Get-Process -Id $p -ErrorAction Stop; $id = $pr.ProcessName
+              try { $n = $pr.MainModule.FileVersionInfo.FileDescription } catch { $n = '' }
+              if (-not $n) { $n = $id } } catch { $n = ''; $id = '' }
+        $line = "$n|$id"
+        if ($line -ne $last) { [Console]::Out.WriteLine($line); [Console]::Out.Flush(); $last = $line }
+        Start-Sleep -Milliseconds 1500
+      }`;
+    const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { windowsHide: true });
+    let buf = '';
+    ps.stdout.on('data', (d) => {
+      buf += d;
+      for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+        const [name, id] = buf.slice(0, i).trim().split('|');
+        buf = buf.slice(i + 1);
+        reportApp(name, id);
+      }
+    });
+    ps.on('error', () => {}); // no PowerShell: she just won't notice apps
+    appWatch = { stop: () => ps.kill() };
+  }
+}
+function stopWatchingApps() {
+  appWatch?.stop();
+  appWatch = null;
+  lastApp = '';
+  currentApp = null;
+  send('app', null); // she forgets what you were using
+}
+
 // --- Page → OS ------------------------------------------------------------------------------------------------
 ipcMain.on('mimi:clickable', (_e, on) => win?.setIgnoreMouseEvents(!on, { forward: true }));
 ipcMain.on('mimi:focus', () => {
@@ -307,6 +380,7 @@ function trayMenu() {
       ],
     },
     { label: 'Stay put', type: 'checkbox', checked: settings.stayPut, click: (i) => setSetting('stayPut', i.checked) },
+    { label: "Notice which app I'm using", type: 'checkbox', checked: settings.noticeApps, click: (i) => setSetting('noticeApps', i.checked) },
     { label: 'Show her thoughts', type: 'checkbox', checked: settings.showThoughts, click: (i) => setSetting('showThoughts', i.checked) },
     // Only for the installed app: in dev it would register the bare Electron binary to start at login.
     ...(app.isPackaged ? [{ label: 'Start at login', type: 'checkbox', checked: settings.startAtLogin, click: (i) => setSetting('startAtLogin', i.checked) }] : []),
@@ -336,11 +410,12 @@ app.whenReady().then(() => {
 
   registerHotkey();
   if (settings.brain === 'local') warmUp();
+  if (settings.noticeApps) watchApps();
   tray = new Tray(trayIcon());
   tray.setToolTip('Mimi');
   trayMenu();
 });
 
 app.on('second-instance', () => send('come'));
-app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('will-quit', () => { globalShortcut.unregisterAll(); appWatch?.stop(); });
 app.on('window-all-closed', () => app.quit());

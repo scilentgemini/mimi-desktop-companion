@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('desk', {
   onCome: listen('come'),
   onBlur: listen('blur'),
   onSettings: listen('settings'),
+  onApp: listen('app'),
+  appNow: () => ipcRenderer.invoke('mimi:app-now'),
   setClickable: (on) => ipcRenderer.send('mimi:clickable', !!on),
   ollama: (body) => ipcRenderer.invoke('mimi:ollama', body),
   memoryLoad: () => ipcRenderer.invoke('mimi:memory-load'),

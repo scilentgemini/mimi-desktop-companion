@@ -1,4 +1,5 @@
 import type { Fact, Memory } from './memory';
+import { appTopic, type CurrentApp } from './apps';
 
 // When Mimi speaks first, and about what. Companions that talk too much are worse than ones that never do, so
 // she needs three things at once: you're here but not busy (paused, not typing), she actually wants company (her
@@ -15,6 +16,7 @@ export type InitiativeInput = {
   company: number; // her company drive, 0..1
   lastTalkAt: number; // last time you two talked (either of you started it)
   todayCount: number; // how many times she's started a conversation today
+  quiet: boolean; // you're in a call, presenting or watching something (apps.ts isQuietApp)
 };
 
 const MAX_PER_DAY = 8;
@@ -22,7 +24,7 @@ const MIN = 60_000;
 
 /** Is now a good moment for her to say something? `followUpDue`: she has something to ask about. */
 export function goodMoment(i: InitiativeInput, followUpDue: boolean): boolean {
-  if (i.asleep || i.locked || i.busy || i.todayCount >= MAX_PER_DAY) return false;
+  if (i.asleep || i.locked || i.busy || i.quiet || i.todayCount >= MAX_PER_DAY) return false;
   if (i.idleSec < 4 || i.idleSec > 240 || i.focus > 0.25) return false; // typing right now, or not at the computer
   const hour = new Date(i.now).getHours();
   if (hour < 8 || hour >= 23) return false; // no chit-chat at night
@@ -38,7 +40,7 @@ export function goodMoment(i: InitiativeInput, followUpDue: boolean): boolean {
 export type Topic = { topic: string; fallback: string; followUp?: Fact };
 
 /** What to talk about, for her language model (`topic`), with a fixed line for when there's no model (`fallback`). */
-export function pickTopic(memory: Memory, now = new Date()): Topic {
+export function pickTopic(memory: Memory, now = new Date(), app: CurrentApp | null = null): Topic {
   const followUp = memory.dueFollowUps(now.getTime())[0];
   if (followUp) {
     return { topic: `ask how this went: "${followUp.text}"${followUp.when ? ` (${followUp.when})` : ''}`, fallback: 'hey, how did that thing go?', followUp };
@@ -52,6 +54,8 @@ export function pickTopic(memory: Memory, now = new Date()): Topic {
   if (!memory.data.name && r < 0.45) {
     return { topic: 'you realise you never asked their name: ask it, in a friendly curious way', fallback: "hey, i never asked: what's your name?" };
   }
+  const onApp = appTopic(app, now.getTime()); // "how's the coding going?" after a while in one app
+  if (onApp && r < 0.75) return onApp;
   const facts = memory.data.facts;
   if (facts.length && r < 0.6) {
     const f = facts[Math.floor(Math.random() * facts.length)];

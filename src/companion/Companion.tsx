@@ -9,6 +9,7 @@ import type { BodyAct, Engine, Reply } from '../brain/engine';
 import { OllamaEngine, TinyEngine } from '../brain/engines';
 import { Memory, type Kept } from '../brain/memory';
 import { goodMoment, pickTopic } from '../brain/initiative';
+import { answerWhatImDoing, appNote, asksWhatImDoing, isQuietApp, kindOf, type CurrentApp } from '../brain/apps';
 import type { Turn } from '../brain/engine';
 import { desk } from './desk';
 import { Flight } from './flight';
@@ -87,6 +88,7 @@ export function Companion() {
     lastTalkAt: Date.now(), // last time you two talked (either side started it): no chatter right after launch
     started: { day: '', n: 0 }, // conversations she started today
     starting: false, // an opener is being written
+    app: null as CurrentApp | null, // the app you're in (only with "Notice which app I'm using")
     locked: false, // screen locked / Mac asleep
     fps: 0,
     forceFps: -1, // dev measuring only (__mimi.s().forceFps = 24): pin her rate; -1 = pick it as usual
@@ -150,6 +152,7 @@ export function Companion() {
       drives: thought.drives,
       doing: thought.action === 'busy' || thought.action === 'nap' ? undefined : ACTION_WORDS[thought.action],
       youBusy: s.focus > 0.45,
+      app: appNote(s.app) || undefined,
       now: new Date(),
     };
   };
@@ -195,6 +198,21 @@ export function Companion() {
     setReplying(true);
     mimi.setBusy('reply', true); // eyes pulse while she thinks
     s.lastTalkAt = Date.now();
+    // "what am i doing?" with a known app: a plain fact, answered directly (see apps.ts asksWhatImDoing).
+    if (s.app && asksWhatImDoing(message)) {
+      const text = answerWhatImDoing(s.app, message);
+      stageRef.current?.react('nod', true);
+      for (let i = 1; i <= text.length; i++) {
+        if (id !== talkRef.current) return;
+        setSaid(text.slice(0, i));
+        await new Promise((r) => setTimeout(r, TYPE_MS));
+      }
+      history.current = [...history.current, { who: 'you' as const, text: message }, { who: 'mimi' as const, text }].slice(-8);
+      lastChatAt.current = Date.now();
+      setReplying(false);
+      mimi.setBusy('reply', false);
+      return;
+    }
     const picked: Engine = s.settings.brain === 'local' ? engines.local : engines.tiny;
     // 1. Anything worth keeping? (name, facts, reminder, note, to-do…) Done before she answers, so her reply only
     //    confirms what was really saved. Engines that can't (her tiny brain) keep nothing.
@@ -324,7 +342,7 @@ export function Companion() {
   /** She starts a conversation: a follow-up, a to-do, your name, or small talk (src/brain/initiative.ts). */
   const startTalking = async () => {
     s.starting = true;
-    const topic = pickTopic(memory);
+    const topic = pickTopic(memory, new Date(), s.app);
     let line = topic.fallback;
     if (s.settings.brain === 'local') {
       try {
@@ -543,6 +561,10 @@ export function Companion() {
       desk.onSummon(() => act.current.summon()),
       desk.onCome(() => act.current.come()),
       desk.onSettings((next) => act.current.applySettings({ ...DEFAULT_SETTINGS, ...next })),
+      desk.onApp((a) => {
+        if (!a) { s.app = null; return; }
+        if (s.app?.name !== a.name) s.app = { name: a.name, kind: kindOf(a.name, a.id), since: Date.now() };
+      }),
       desk.onMemoryWiped(() => {
         memory.forgetEverything();
         act.current.forgetChat(); // the conversation so far goes too, or she could still bring something up
@@ -554,6 +576,7 @@ export function Companion() {
       }),
     ];
     desk.memoryLoad().then((saved) => { if (saved) memory.data = new Memory(saved).data; });
+    desk.appNow().then((a) => { if (a && !s.app) s.app = { name: a.name, kind: kindOf(a.name, a.id), since: Date.now() }; });
     return () => {
       window.removeEventListener('pointermove', pointer);
       window.removeEventListener('keydown', esc);
@@ -593,6 +616,7 @@ export function Companion() {
           now, idleSec: s.idle, focus: s.focus, asleep: mood.asleep, locked: s.locked,
           busy: l.chatOpen || l.replying || !!l.said, company: life.wants.drives.company,
           lastTalkAt: s.lastTalkAt, todayCount: s.started.day === today ? s.started.n : 0,
+          quiet: isQuietApp(s.app?.kind),
         }, memory.dueFollowUps(now).length > 0);
         if (ok) act.current.startTalking();
       }
