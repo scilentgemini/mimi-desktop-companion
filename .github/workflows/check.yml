@@ -1,0 +1,45 @@
+# Every push to main (and every pull request): build Mimi on a Mac and on Windows, start the built app and check
+# she comes up and that each system's own pieces work (electron/main.js smokeTest). Nothing is published.
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - name: Build the app (folder only, no installer)
+        run: npm run pack
+      - name: Start her and run the smoke test
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then APP="release/win-unpacked/Mimi.exe"; else APP="$(ls -d release/mac*/Mimi.app)/Contents/MacOS/Mimi"; fi
+          MIMI_SMOKE="$PWD/smoke-report.json" "$APP"
+      - name: Show the report
+        if: always()
+        run: cat smoke-report.json || echo "no report was written"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-report-${{ runner.os }}
+          path: smoke-report.json
+          if-no-files-found: ignore

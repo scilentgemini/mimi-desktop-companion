@@ -47,6 +47,9 @@ Keep everything self-contained: no absolute paths, no files read from outside th
 npm install
 npm run dev                 # Vite (port 5180) + Electron with hot reload; add -- --remote-debugging-port=9229 to inspect
 npm run build && npm start  # built version (dist/, served as app://mimi/)
+npm run pack                 # the packaged app in release/ (electron-builder --dir)
+npm run dist                 # the installer for this system (.dmg universal / NSIS .exe)
+MIMI_SMOKE=report.json <app> # smoke test: throwaway data folder, checks, report, exit 0/1 (CI runs it)
 npm run brain:import -- <path to the lab's public/brain/mimi-chat.json>
 ```
 Ollama (for the local model): `brew install ollama`, `ollama serve` (or `brew services start ollama`),

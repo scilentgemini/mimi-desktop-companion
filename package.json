@@ -12,32 +12,89 @@
     "build": "tsc -b && vite build",
     "start": "electron .",
     "lint": "eslint .",
-    "brain:import": "node scripts/import-brain.mjs"
+    "brain:import": "node scripts/import-brain.mjs",
+    "pack": "npm run build && electron-builder --dir",
+    "dist": "npm run build && electron-builder"
   },
-  "dependencies": {
+  "dependencies": {},
+  "devDependencies": {
+    "@eslint/js": "^9.25.0",
     "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
     "@huggingface/transformers": "^4.3.2",
     "@tensorflow/tfjs": "^4.22.0",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "three": "^0.186.1",
-    "vosk-browser": "^0.0.8"
-  },
-  "devDependencies": {
-    "@eslint/js": "^9.25.0",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.4.1",
     "electron": "^45.6.0",
+    "electron-builder": "^26.18.0",
     "eslint": "^9.25.0",
     "eslint-plugin-react-hooks": "^5.2.0",
     "eslint-plugin-react-refresh": "^0.4.19",
     "globals": "^16.0.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "three": "^0.186.1",
     "typescript": "~5.8.3",
     "typescript-eslint": "^8.30.1",
-    "vite": "^6.3.5"
+    "vite": "^6.3.5",
+    "vosk-browser": "^0.0.8"
   },
   "engines": {
     "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/scilentgemini/mimi-desktop-companion.git"
+  },
+  "author": "Mauveine Tech",
+  "build": {
+    "appId": "tech.mauveine.mimi",
+    "productName": "Mimi",
+    "copyright": "Mimi © Mauveine Tech",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "package.json"
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "category": "public.app-category.entertainment",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "LSUIElement": true,
+        "NSMicrophoneUsageDescription": "Mimi listens for \"mimi\" and for what you say to her, only if you turn listening on.",
+        "NSAppleEventsUsageDescription": "Mimi can play, pause and skip music in Spotify or Music when you ask her."
+      }
+    },
+    "dmg": {
+      "title": "Mimi ${version}"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "shortcutName": "Mimi"
+    }
   }
 }

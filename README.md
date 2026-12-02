@@ -28,15 +28,31 @@ chat with her.
 - 🫳 **Pick her up.** Drag her anywhere, or throw her and watch her glide, bump off the screen edge and catch
   herself.
 
-> Early version: developed and tested on macOS (Apple silicon). Windows should work but is less tested.
+> Early version: developed and tested on macOS (Apple silicon). **Windows is a preview**: it's built and checked
+> automatically, but hasn't been tried on real Windows machines yet.
 
-## Requirements
+## Install
+Download the latest version from the [Releases page](https://github.com/scilentgemini/mimi-desktop-companion/releases).
+
+**macOS** (12 or newer, Apple silicon or Intel): open `Mimi-<version>-universal.dmg` and drag Mimi into
+Applications. The first time you open her, macOS says it can't verify the developer (she isn't signed with an Apple
+developer account yet): open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. She
+lives in the **menu bar** (a little robot head), not the Dock.
+
+**Windows 10/11** *(preview)*: run `Mimi Setup <version>.exe`. If Windows says "Windows protected your PC", click
+**More info → Run anyway**. She lives in the **system tray**. Please tell us how it went with the
+[Windows test report](https://github.com/scilentgemini/mimi-desktop-companion/issues/new?template=windows-test.yml)
+form: every report helps.
+
+Then give her a brain (below). Everything else works straight away.
+
+## Requirements (to run from source)
 - **macOS** or **Windows 10/11**
 - **[Node.js](https://nodejs.org) 20 or newer**
 - Optional, for her smart brain: **[Ollama](https://ollama.com)** and about 2 GB of disk space, **or** your own
   **Cloudflare** account (no download, works on any computer with internet)
 
-## Get started
+## Run from source
 ```bash
 git clone <this repository's URL>
 cd mimi-desktop
@@ -194,12 +210,27 @@ Mimi runs entirely on your computer and sends nothing anywhere.
 - **She has something wrong about you** (a name, a fact). Just tell her: "my name is …", or "forget that …".
   To start over completely: Tray → Her memory → **Forget everything** (this also clears the current chat).
 
-## Build a standalone version
+## Build the app yourself
 ```bash
-npm run build
-npm start
+npm run pack   # the app as a folder in release/ (quick, for testing)
+npm run dist   # the installer: a .dmg on a Mac, a Setup .exe on Windows
 ```
-This runs the built app without the development server. (Installable `.app` / `.exe` packages aren't set up yet.)
+Each system builds its own: a Mac makes the Mac app, Windows makes the Windows one. The Mac app is ad-hoc signed
+(no Apple developer account), so it shows the "Open Anyway" step above.
+
+## Releases (maintainers)
+GitHub builds everything; nothing has to be built locally.
+- **Every push to `main`** (and every pull request) runs **Check**: Mimi is built on a Mac and on Windows, the built
+  app is started, and a smoke test checks that her page and body come up, her settings and memory files work, the
+  app watcher runs and the volume keys work. The report is attached to each run.
+- **To release:** set the new `version` in `package.json`, push to `main`, then:
+  ```bash
+  git push origin main:release
+  ```
+  **Release** builds the `.dmg` and the Windows installer, smoke-tests them and attaches them to a **draft**
+  release `v<version>` (install notes from `.github/release-notes.md`). Check it, add what's new, and press
+  **Publish**. Pushing again with the same version updates the draft.
+- **Dependabot** opens pull requests for package updates (Electron especially); Check tests each one.
 
 ## For maintainers
 - **How it works:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers the design, the code layout and her

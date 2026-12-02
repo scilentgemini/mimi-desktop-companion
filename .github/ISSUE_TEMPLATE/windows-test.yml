@@ -1,0 +1,56 @@
+name: Windows test report
+description: You tried Mimi on Windows. Tell us what worked and what didn't (it really helps!).
+title: "Windows test: "
+labels: [windows, test report]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for trying Mimi on Windows! She hasn't been tested on real Windows machines yet, so every report helps.
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Settings → System → About (e.g. "Windows 11 23H2").
+    validations:
+      required: true
+  - type: input
+    id: mimi
+    attributes:
+      label: Mimi version
+      description: The installer's name (e.g. "Mimi Setup 0.1.0.exe").
+    validations:
+      required: true
+  - type: input
+    id: computer
+    attributes:
+      label: Computer
+      description: Roughly what it is, and its graphics if you know (e.g. "2019 laptop, Intel UHD graphics").
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What worked? Tick what you tried and it worked.
+      options:
+        - label: The installer ran (after "More info → Run anyway")
+        - label: She appeared on screen
+        - label: Her icon is in the system tray and the menu opens
+        - label: She moves around and reacts when I poke or drag her
+        - label: Chat with the hotkey (Ctrl+Shift+Space) or by clicking her
+        - label: "Brain: Local model (Ollama)"
+        - label: "Brain: Cloudflare"
+        - label: "Brain: Her own little brain"
+        - label: Speak her replies (she talks out loud)
+        - label: Listen for "mimi" / Talk to her (voice)
+        - label: Notice which app I'm using
+        - label: "Her hands: open an app or website"
+        - label: "Her hands: music (play/pause/skip) and volume"
+        - label: Reminders show up on time
+        - label: Start at login
+  - type: textarea
+    id: broken
+    attributes:
+      label: What didn't work, or looked wrong?
+      description: What you did, what happened, and what you expected. Screenshots are very welcome.
+  - type: textarea
+    id: feel
+    attributes:
+      label: Anything else? (speed, how she looks, how she feels)

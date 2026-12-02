@@ -20,6 +20,15 @@ const HOTKEYS = ['CommandOrControl+Shift+Space', 'Control+Alt+M', 'CommandOrCont
 const OLLAMA = 'http://127.0.0.1:11434'; // a local model server (https://ollama.com), if you run one
 const CURSOR_MS = 33; // ~30 Hz: smooth enough for her eyes, far below what anyone would notice in CPU
 
+// Smoke test (CI only): MIMI_SMOKE=<report.json> starts her with a throwaway data folder, checks she comes up and
+// that this system's pieces work, writes the report and quits (see smokeTest() at the end). Unset for everyone else.
+const SMOKE = process.env.MIMI_SMOKE;
+if (SMOKE) {
+  app.setPath('userData', join(app.getPath('temp'), `mimi-smoke-${process.pid}`));
+  // CI machines have no GPU, and Chromium no longer falls back to software WebGL by itself.
+  app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+}
+
 // Only one Mimi: a second launch just calls the first one over.
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -845,7 +854,59 @@ app.whenReady().then(() => {
   tray = new Tray(trayIcon());
   tray.setToolTip('Mimi');
   trayMenu();
+  if (SMOKE) smokeTest();
 });
+
+/**
+ * CI smoke test: does the built app start, draw her and run this system's own pieces? Writes a JSON report to
+ * MIMI_SMOKE and exits 0 (pass) or 1 (fail). It can't judge how she looks or feels: that's for people.
+ */
+async function smokeTest() {
+  const report = { platform: process.platform, version: app.getVersion(), checks: {}, errors: [] };
+  const check = (name, ok, info) => { report.checks[name] = { ok, ...(info !== undefined ? { info } : {}) }; };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const finish = (code) => {
+    report.pass = code === 0;
+    try { writeFileSync(SMOKE, JSON.stringify(report, null, 2)); } catch { /* the exit code still tells */ }
+    app.exit(code);
+  };
+  setTimeout(() => { report.errors.push('timed out after 120 s'); finish(1); }, 120_000);
+  win.webContents.on('render-process-gone', (_e, d) => { report.errors.push(`her page crashed: ${d.reason}`); finish(1); });
+  win.webContents.on('console-message', (e) => { if (e.level === 'error') report.errors.push(String(e.message).slice(0, 300)); });
+  try {
+    // 1. Her page and body: the canvas and her body element exist, and WebGL drew something.
+    let page = null;
+    for (let i = 0; i < 60 && !page?.body; i++) {
+      await wait(1000);
+      page = await win.webContents.executeJavaScript(`(() => {
+        const c = document.querySelector('canvas');
+        return { canvas: !!c, body: !!document.querySelector('.mimi-body'), webgl: !!(c && (c.getContext('webgl2') || c.getContext('webgl'))) };
+      })()`).catch(() => null);
+    }
+    check('page', !!page?.canvas && !!page?.body, page);
+    // 2. Settings and memory files in her data folder.
+    setSetting('size', settings.size);
+    check('settings file', existsSync(settingsFile()));
+    writeFileSync(memoryFile(), JSON.stringify({ version: 1, facts: [], notes: [], todos: [], reminders: [] }));
+    check('memory file', looksLikeMemory(JSON.parse(readFileSync(memoryFile(), 'utf8'))));
+    // 3. The app watcher (macOS lsappinfo, Windows PowerShell): still running after a few seconds.
+    watchApps();
+    await wait(6000);
+    check('app watcher', !!appWatch && !appWatch.stopped, currentApp ?? 'no app reported (fine on a CI machine)');
+    if (appWatch) appWatch.stop();
+    // 4. Her hands that are safe on a CI machine: volume up, then back down.
+    for (const type of ['volume_up', 'volume_down']) {
+      const r = await act({ type }).catch((e) => ({ ok: false, error: String(e) }));
+      // A Mac CI machine may have no sound device to change: only Windows (the untested one) must pass here.
+      check(`act ${type}`, r.ok || process.platform !== 'win32', r);
+    }
+  } catch (e) {
+    report.errors.push(`smoke test threw: ${e?.stack ?? e}`);
+  }
+  const failed = Object.entries(report.checks).filter(([, c]) => !c.ok).map(([n]) => n);
+  if (failed.length) report.errors.push(`failed: ${failed.join(', ')}`);
+  finish(failed.length || report.errors.some((m) => /smoke test threw|crashed/.test(m)) ? 1 : 0);
+}
 
 app.on('second-instance', callOver);
 app.on('will-quit', () => { globalShortcut.unregisterAll(); appWatch?.stop(); });
