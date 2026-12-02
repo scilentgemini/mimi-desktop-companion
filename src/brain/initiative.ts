@@ -54,13 +54,15 @@ export function pickTopic(memory: Memory, now = new Date(), app: CurrentApp | nu
   if (!memory.data.name && r < 0.45) {
     return { topic: 'you realise you never asked their name: ask it, in a friendly curious way', fallback: "hey, i never asked: what's your name?" };
   }
-  const onApp = appTopic(app, now.getTime()); // "how's the coding going?" after a while in one app
-  if (onApp && r < 0.75) return onApp;
   const facts = memory.data.facts;
   if (facts.length && r < 0.6) {
     const f = facts[Math.floor(Math.random() * facts.length)];
     return { topic: `bring up something you remember about them and ask about it: "${f.text}"`, fallback: "i was just thinking about something you told me. how's it going?" };
   }
+  // After the facts, not before: checked first, the app's wider range (r < 0.75) took every roll the facts would
+  // have had, and she never brought up anything you told her while you were in an app.
+  const onApp = appTopic(app, now.getTime()); // "how's the coding going?" after a while in one app
+  if (onApp && r < 0.75) return onApp;
   const h = now.getHours();
   const part = h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening';
   const options: Topic[] = [
