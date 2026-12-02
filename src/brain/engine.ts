@@ -1,5 +1,6 @@
 import type { Mood } from './mood';
 import type { Drives } from './drives';
+import type { Extracted } from './memory';
 
 // Her language engine, swappable (see docs/ARCHITECTURE.md). Whatever answers (her own tiny chat-brain, a local
 // model through Ollama, or a hosted model through an API), the rest of Mimi only sees this
@@ -31,14 +32,25 @@ export type ReplyRequest = {
   history: Turn[];
   message: string;
   state: InnerState;
+  /** What she remembers about her friend (Memory.promptNote()). */
+  memory?: string;
+  /** What she just kept from this message ("you set a reminder for 3:00 pm today: …"), so she confirms truthfully. */
+  kept?: string[];
   /** Called with the text so far, for engines that produce it letter by letter (her own tiny brain). */
   onText?: (soFar: string) => void;
   signal?: AbortSignal;
 };
+
+/** Starting a conversation herself: what about, plus the same context as a reply. */
+export type OpenerRequest = { topic: string; state: InnerState; memory?: string; history: Turn[] };
 
 export interface Engine {
   readonly name: string;
   /** True when this engine produces text gradually through onText (the body doesn't need to type it out). */
   readonly streams: boolean;
   reply(req: ReplyRequest): Promise<Reply>;
+  /** "Anything worth keeping in this message?" Engines that can't (her tiny brain) leave it out: nothing is kept. */
+  keep?(message: string, openTodos: string[], knownFacts: string[]): Promise<Extracted | null>;
+  /** Say something first. Engines that can't leave it out (the body then uses a fixed line). */
+  opener?(req: OpenerRequest): Promise<Reply>;
 }

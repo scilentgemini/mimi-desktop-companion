@@ -60,3 +60,6 @@ body { user-select: none; -webkit-font-smoothing: antialiased; }
 .bubble .thinking { animation: pulse 1.2s ease-in-out infinite; }
 .bubble .note { margin-top: 6px; font-size: 11px; }
 @keyframes pulse { 50% { opacity: 0.4; } }
+/* Something she said by herself: click to answer it. */
+.bubble.answerable { cursor: pointer; }
+.bubble.answerable:hover { border-color: var(--ink); }

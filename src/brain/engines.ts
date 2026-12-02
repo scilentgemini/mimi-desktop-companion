@@ -1,5 +1,7 @@
 import type { ChatTrainer } from '../chat-brain/chatTrainer';
-import type { Engine, Reply, ReplyRequest } from './engine';
+import type { Engine, OpenerRequest, Reply, ReplyRequest } from './engine';
+import { KEEP_SCHEMA, keepPrompt, normalizeKept } from './keeper';
+import type { Extracted } from './memory';
 import { ACT_TOOL, PERSONA, stateNote, tidy, toActs } from './persona';
 
 // The engines Mimi can think with. Each one is small: the persona, state and act tool are shared (persona.ts).
@@ -25,12 +27,44 @@ export class OllamaEngine implements Engine {
     this.temperature = temperature;
   }
 
-  async reply({ history, message, state }: ReplyRequest): Promise<Reply> {
-    const messages = [
-      { role: 'system', content: `${PERSONA}\n\n${stateNote(state)}` },
+  async reply({ history, message, state, memory, kept }: ReplyRequest): Promise<Reply> {
+    const justKept = kept?.length
+      ? `\n\nFrom this message, just now: ${kept.join('; ')}. Mention it briefly and naturally in your reply.`
+      : '\n\nNothing was saved from this message, so don\'t promise to remember, note or remind anything.';
+    return this.chat([
+      { role: 'system', content: `${PERSONA}\n\n${stateNote(state)}${memory ? `\n\n${memory}` : ''}${justKept}` },
       ...history.slice(-HISTORY).map((t) => ({ role: t.who === 'you' ? 'user' : 'assistant', content: t.text })),
       { role: 'user', content: message },
-    ];
+    ]);
+  }
+
+  /** She speaks first: same persona and memory, and an instruction instead of a message. */
+  async opener({ topic, state, memory, history }: OpenerRequest): Promise<Reply> {
+    return this.chat([
+      { role: 'system', content: `${PERSONA}\n\n${stateNote(state)}${memory ? `\n\n${memory}` : ''}` },
+      ...history.slice(-HISTORY).map((t) => ({ role: t.who === 'you' ? 'user' : 'assistant', content: t.text })),
+      { role: 'user', content: `(Your friend is at the computer but hasn't said anything. You start a little conversation: ${topic}. One short friendly line, ideally a question. Don't greet them like you just met.)` },
+    ]);
+  }
+
+  async keep(message: string, openTodos: string[], knownFacts: string[]): Promise<Extracted | null> {
+    const r = await this.send({
+      model: this.model(),
+      messages: [{ role: 'system', content: keepPrompt(openTodos, knownFacts.slice(-30)) }, { role: 'user', content: message }],
+      format: KEEP_SCHEMA, // the model must answer with exactly this JSON form
+      think: false,
+      keep_alive: '30m',
+      options: { temperature: 0, num_predict: 250 }, // the same message should always give the same form
+    });
+    if (r.error) throw new Error(r.error);
+    try {
+      return normalizeKept(JSON.parse(r.message?.content ?? 'null'));
+    } catch {
+      return null; // unreadable form: keep nothing rather than something wrong
+    }
+  }
+
+  private async chat(messages: { role: string; content: string }[]): Promise<Reply> {
     const r = await this.send({
       model: this.model(),
       messages,

@@ -12,6 +12,10 @@ chat with her.
 - 💤 **She gets tired.** Leave your computer and she drifts to a corner for a nap, then wakes up when you're back.
 - 💬 **She talks.** Click her or press a shortcut and type. She answers with a small language model running
   **on your own computer**, and waves, hops or flies over when it fits.
+- 🧠 **She remembers you.** Your name, things you tell her ("i have a big deadline friday"), and later she asks how
+  it went. Now and then, when you're around but not busy, she starts a little conversation herself.
+- 📝 **She keeps things for you.** "remind me at 3 to call the printer", "note: the client wants mauve",
+  "add coffee beans to my list". Reminders pop up at the right time, even while you're in another app.
 - 👾 **3D or pixel art.** Switch her to a pixel-art sprite from the menu: same Mimi, same gestures and moods.
 - 🫳 **Pick her up.** Drag her anywhere, or throw her and watch her glide, bump off the screen edge and catch
   herself.
@@ -61,6 +65,10 @@ It's charming, but much less clever.
 | Click her | opens her chat bubble |
 | `Cmd+Shift+Space` (Mac) / `Ctrl+Shift+Space` (Windows) | flies over and listens, from anywhere |
 | Type and press Enter | answers, and sometimes waves, hops or comes closer |
+| "remind me in 20 minutes to stretch" | sets a reminder and confirms the time; when it's due she comes over and her bubble stays until you've seen it |
+| "note: …", "add … to my list", "i did …" | saves a note, adds a to-do, ticks it off |
+| "what do you remember about me?" | tells you; "forget that …" makes her forget it |
+| Click a bubble she started | answers her: the chat opens with her line in it |
 | `Esc`, or click elsewhere with nothing typed | closes the chat |
 | Drag her | carries her; let go mid-swing to throw her |
 | Leave your computer | dozes off in her corner, and wakes up when you're back |
@@ -80,6 +88,7 @@ Click her icon in the menu bar / tray:
 | **Personality** | Predictable · Balanced · Impulsive |
 | **Replies** | Careful · Normal · Playful |
 | **Summon shortcut** | a few options, or none |
+| **Her memory** | open her memory file · forget everything |
 | **Stay put** | she stays in her spot (still floating gently); she only moves when you drag her or call her |
 | **Show her thoughts** | a small card with what she wants, what she's doing, and why |
 
@@ -95,8 +104,11 @@ Mimi runs entirely on your computer and sends nothing anywhere.
 - **What she can't do:** see your screen, read other apps or windows, or access your files.
 - **Her chat** goes only to the language model on your own machine (Ollama, at `localhost`), or to her own little
   brain.
-- **What she remembers** (her mood, her wants, where she was, your settings) stays in the app's data folder:
+- **What she remembers about you** (your name, what you told her, notes, to-dos, reminders) is a plain file,
+  `memory.json`, in the app's data folder. Open it any time from Tray → Her memory, or wipe it with
+  **Forget everything**. Her mood, wants, position and your settings live in the same folder:
   `~/Library/Application Support/Mimi` on a Mac, `%APPDATA%\Mimi` on Windows. Delete it to give her a fresh start.
+- **She only speaks up when it suits you:** never while you're typing, not late at night, at most a few times a day.
 
 ## Troubleshooting
 - **Her bubble says "her own little brain (local model not running)".** Ollama isn't running, or the model isn't
@@ -106,7 +118,9 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   Tray → Summon shortcut; the menu tells you when one is taken.
 - **She's in the way.** Drag her somewhere else, turn on **Stay put**, or make her **Small**.
 - **The first reply is slow.** The model loads into memory on the first message (a few seconds), then replies take
-  about a second or two.
+  about 3–4 seconds: she first checks whether there's something to remember, then answers.
+- **She has something wrong about you** (a name, a fact). Just tell her: "my name is …", or "forget that …".
+  To start over completely: Tray → Her memory → **Forget everything** (this also clears the current chat).
 
 ## Build a standalone version
 ```bash

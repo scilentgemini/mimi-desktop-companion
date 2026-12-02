@@ -4,8 +4,8 @@
 //
 // Dev:   npm run dev          (Vite dev server + this, with hot reload of the page)
 // Built: npm run build && npm start
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, screen, shell, Tray } from 'electron';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, screen, shell, Tray } from 'electron';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -167,6 +167,44 @@ function watchActivity() {
   for (const ev of ['unlock-screen', 'resume']) powerMonitor.on(ev, () => send('back', ev));
 }
 
+// --- Her memory ----------------------------------------------------------------------------------------------
+// What she remembers about you (src/brain/memory.ts) lives in memory.json next to settings.json: plain JSON you can
+// open from the tray, and wipe with "Forget everything". The page owns the contents; this only reads and writes.
+const memoryFile = () => join(app.getPath('userData'), 'memory.json');
+ipcMain.handle('mimi:memory-load', () => {
+  try {
+    return JSON.parse(readFileSync(memoryFile(), 'utf8'));
+  } catch {
+    return null; // nothing remembered yet (or an unreadable file: she starts fresh rather than crash)
+  }
+});
+ipcMain.on('mimi:memory-save', (_e, data) => {
+  if (!data || data.version !== 1) return;
+  try {
+    writeFileSync(`${memoryFile()}.tmp`, JSON.stringify(data, null, 2)); // write then rename: never half a file
+    renameSync(`${memoryFile()}.tmp`, memoryFile());
+  } catch (e) {
+    console.warn('Mimi could not save her memory:', e);
+  }
+});
+async function forgetEverything() {
+  const { response } = await dialog.showMessageBox({
+    type: 'warning',
+    buttons: ['Forget everything', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    message: 'Make Mimi forget everything?',
+    detail: 'Your name, everything you told her, your notes, to-dos and reminders will be deleted from this computer. This can\'t be undone.',
+  });
+  if (response !== 0) return;
+  rmSync(memoryFile(), { force: true });
+  send('memory-wiped');
+}
+function openMemoryFile() {
+  if (!existsSync(memoryFile())) writeFileSync(memoryFile(), JSON.stringify({ version: 1, facts: [], notes: [], todos: [], reminders: [] }, null, 2));
+  shell.openPath(memoryFile());
+}
+
 // --- Her local brain (Ollama) --------------------------------------------------------------------------------
 // The page asks, the main process calls Ollama. Only this one endpoint, on this computer: the page can't use it to
 // reach anything else. A web page would also hit the browser's cross-origin rules talking to localhost directly.
@@ -259,6 +297,13 @@ function trayMenu() {
         ...HOTKEYS.map((k) => ({ label: keyLabel(k), type: 'radio', checked: settings.hotkey === k, click: () => setSetting('hotkey', k) })),
         { label: 'None', type: 'radio', checked: settings.hotkey === 'off', click: () => setSetting('hotkey', 'off') },
         ...(taken ? [{ type: 'separator' }, { label: 'That one is taken by another app', enabled: false }] : []),
+      ],
+    },
+    {
+      label: 'Her memory',
+      submenu: [
+        { label: 'Open her memory file', click: openMemoryFile },
+        { label: 'Forget everything…', click: forgetEverything },
       ],
     },
     { label: 'Stay put', type: 'checkbox', checked: settings.stayPut, click: (i) => setSetting('stayPut', i.checked) },

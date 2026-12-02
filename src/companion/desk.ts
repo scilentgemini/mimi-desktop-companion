@@ -5,6 +5,7 @@ type Off = () => void;
 type On<T> = (fn: (data: T) => void) => Off;
 import type { Settings } from './settings';
 import type { OllamaChatResponse } from '../brain/engines';
+import type { MemoryData } from '../brain/memory';
 
 export type Activity = { idle: number; focus: number };
 
@@ -23,6 +24,10 @@ export type Desk = {
   /** One chat request to the local Ollama server, through the main process. */
   ollama(body: object): Promise<OllamaChatResponse>;
   ollamaStatus(): Promise<{ running: boolean; hasModel: boolean }>;
+  /** Her memory file (memory.json in the app's data folder). */
+  memoryLoad(): Promise<MemoryData | null>;
+  memorySave(data: MemoryData): void;
+  onMemoryWiped: On<void>;
   focus(): void;
   release(): void;
 };
@@ -35,6 +40,7 @@ const stub: Desk = {
   setClickable: () => {}, focus: () => {}, release: () => {},
   ollama: async () => ({ error: 'ollama-unreachable' }), // a plain browser has no main process to ask
   ollamaStatus: async () => ({ running: false, hasModel: false }),
+  memoryLoad: async () => null, memorySave: () => {}, onMemoryWiped: none,
 };
 
 export const desk: Desk = (window as unknown as { desk?: Desk }).desk ?? stub;

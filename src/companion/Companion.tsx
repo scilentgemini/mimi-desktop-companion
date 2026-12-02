@@ -7,6 +7,8 @@ import { onReturn, onTheHour } from '../brain/moments';
 import { moodWord } from '../brain/behaviour';
 import type { BodyAct, Engine, Reply } from '../brain/engine';
 import { OllamaEngine, TinyEngine } from '../brain/engines';
+import { Memory, type Kept } from '../brain/memory';
+import { goodMoment, pickTopic } from '../brain/initiative';
 import type { Turn } from '../brain/engine';
 import { desk } from './desk';
 import { Flight } from './flight';
@@ -59,7 +61,12 @@ export function Companion() {
   const flight = useMemo(() => new Flight(...startPos()), []);
   const life = useMemo(() => new Life(), []);
   // Dev only: poke at her from the DevTools console (`__mimi.life.thought()`, `__mimi.life.wants.drives`).
-  if (import.meta.env.DEV) (window as unknown as { __mimi: object }).__mimi = { life, flight, stage: () => stageRef.current, s: () => s };
+  if (import.meta.env.DEV) {
+    (window as unknown as { __mimi: object }).__mimi = {
+      life, flight, stage: () => stageRef.current, s: () => s,
+      memory: () => memory, talk: () => act.current.startTalking(), // dev: inspect her memory, make her speak first
+    };
+  }
   // Per-frame / per-sense state that must not re-render React.
   const s = useRef({
     cursor: { x: -1e4, y: -1e4 },
@@ -77,6 +84,9 @@ export function Companion() {
     travelling: false,
     orderedUntil: 0,
     cursorAt: 0, // when the cursor last moved
+    lastTalkAt: Date.now(), // last time you two talked (either side started it): no chatter right after launch
+    started: { day: '', n: 0 }, // conversations she started today
+    starting: false, // an opener is being written
     locked: false, // screen locked / Mac asleep
     fps: 0,
     forceFps: -1, // dev measuring only (__mimi.s().forceFps = 24): pin her rate; -1 = pick it as usual
@@ -92,6 +102,10 @@ export function Companion() {
   const talkRef = useRef(0);
   const sayTimer = useRef(0);
   const [brainNote, setBrainNote] = useState(''); // which brain answered, when it's not the one you picked
+  // What she remembers about you (src/brain/memory.ts), loaded from memory.json; saved after every change.
+  const memory = useMemo(() => new Memory(null), []);
+  const saveMemory = () => desk.memorySave(memory.data);
+  const herLine = useRef(''); // a line she said by herself, so clicking her bubble can answer it
   // Her engines (src/brain/engines.ts): a local model through Ollama, and her own tiny chat-brain as the fallback.
   const engines = useMemo(() => {
     const temp = () => REPLY_TEMP[s.settings.replies];
@@ -103,12 +117,41 @@ export function Companion() {
   }, []);
 
   // --- Speech ------------------------------------------------------------------------------------------------
-  /** Something she says on her own: shows for a while, unless you're mid-conversation. */
-  const say = (line: string) => {
-    if (chatOpen || replying) return;
+  /**
+   * Something she says on her own. Shows for a while (`ms`), or until you click it or press Esc (`sticky`, for
+   * reminders). `force` shows it even while the chat is open (a reminder shouldn't wait). Clicking her bubble
+   * answers it: the chat opens with her line already in the conversation.
+   */
+  const say = (line: string, { sticky = false, ms = 0, force = false } = {}) => {
+    if (replying || (chatOpen && !force)) return;
     clearTimeout(sayTimer.current);
     setSaid(line);
-    sayTimer.current = window.setTimeout(() => setSaid(''), 3500 + line.length * 60);
+    herLine.current = line;
+    if (!sticky) sayTimer.current = window.setTimeout(() => { setSaid(''); herLine.current = ''; }, ms || 3500 + line.length * 60);
+  };
+
+  /** Drop the current conversation (her short-term memory of this chat). */
+  const forgetChat = () => {
+    talkRef.current++; // a reply still being written is abandoned
+    history.current = [];
+    herLine.current = '';
+    lastChatAt.current = 0;
+    setSaid('');
+  };
+
+  /** Her current inner state, for her brain. */
+  const innerState = () => {
+    const mood = mimi.moodView;
+    const thought = life.thought();
+    return {
+      mood: mood?.mood ?? { energy: 0.6, happiness: 0.6, patience: 1 },
+      moodWord: mood ? moodWord(mood.mood, mood.asleep) : 'calm',
+      asleep: !!mood?.asleep,
+      drives: thought.drives,
+      doing: thought.action === 'busy' || thought.action === 'nap' ? undefined : ACTION_WORDS[thought.action],
+      youBusy: s.focus > 0.45,
+      now: new Date(),
+    };
   };
 
   const openChat = () => {
@@ -117,6 +160,14 @@ export function Companion() {
       history.current = [];
       setSaid('');
     }
+    // Answering something she said by herself: it becomes part of the conversation.
+    if (herLine.current) {
+      history.current = [...history.current, { who: 'mimi' as const, text: herLine.current }].slice(-8);
+      setSaid(herLine.current);
+      herLine.current = '';
+    }
+    lastChatAt.current = Date.now();
+    s.lastTalkAt = Date.now();
     setChatOpen(true);
     desk.focus(); // take the keyboard (she's otherwise a window that never has focus)
     setTimeout(() => inputRef.current?.focus(), 60);
@@ -143,23 +194,32 @@ export function Companion() {
     setBrainNote('');
     setReplying(true);
     mimi.setBusy('reply', true); // eyes pulse while she thinks
-    const mood = mimi.moodView;
-    const thought = life.thought();
+    s.lastTalkAt = Date.now();
+    const picked: Engine = s.settings.brain === 'local' ? engines.local : engines.tiny;
+    // 1. Anything worth keeping? (name, facts, reminder, note, to-do…) Done before she answers, so her reply only
+    //    confirms what was really saved. Engines that can't (her tiny brain) keep nothing.
+    let keptItems: Kept[] = [];
+    if (picked.keep) {
+      try {
+        const found = await picked.keep(message, memory.openTodos().map((t) => t.text), memory.data.facts.map((f) => f.text));
+        if (found) {
+          keptItems = memory.apply(found, new Date(), message);
+          if (keptItems.length) saveMemory();
+        }
+      } catch {
+        // local model not running: she'll answer with her own brain below, and keep nothing
+      }
+    }
+    if (id !== talkRef.current) return;
+    // 2. Her answer, knowing what she remembers and what she just kept.
     const req = {
       history: history.current,
       message,
-      state: {
-        mood: mood?.mood ?? { energy: 0.6, happiness: 0.6, patience: 1 },
-        moodWord: mood ? moodWord(mood.mood, mood.asleep) : 'calm',
-        asleep: !!mood?.asleep,
-        drives: thought.drives,
-        doing: thought.action === 'busy' || thought.action === 'nap' ? undefined : ACTION_WORDS[thought.action],
-        youBusy: s.focus > 0.45,
-        now: new Date(),
-      },
+      state: innerState(),
+      memory: memory.promptNote(),
+      kept: keptItems.map((k) => k.said),
       onText: (soFar: string) => { if (id === talkRef.current) setSaid(soFar); },
     };
-    const picked: Engine = s.settings.brain === 'local' ? engines.local : engines.tiny;
     let reply: Reply;
     try {
       try {
@@ -172,7 +232,10 @@ export function Companion() {
       if (id !== talkRef.current) return;
       mimi.setBusy('reply', false);
       act.current.doActs(reply.acts);
-      const text = reply.text || (reply.acts.length ? '' : '…');
+      // If something was kept but the model only gestured (or said nothing), she confirms it herself: you should
+      // never have to guess whether a reminder was really set.
+      const confirmation = keptItems.map((k) => k.confirm).join(' ');
+      const text = (reply.text && reply.text !== '…' ? reply.text : confirmation) || (reply.acts.length ? '' : '…');
       if (!text) { // she only moved; nothing to say in the bubble
         setSaid('');
         return;
@@ -242,6 +305,50 @@ export function Companion() {
     if (line) say(line);
   };
 
+  /** Reminders whose time has come: she comes over (unless staying put), waves, and the bubble stays until seen. */
+  const remind = (now: number) => {
+    const due = memory.dueReminders(now);
+    if (!due.length) return;
+    for (const r of due) r.done = now;
+    saveMemory();
+    const late = now - Math.min(...due.map((r) => r.due)) > 5 * 60_000;
+    const what = due.map((r) => r.what).join(', and ');
+    if (!s.settings.stayPut) {
+      obey(8_000);
+      flight.goTo(...besideCursor(), 700 * s.speed);
+    }
+    stageRef.current?.react('wave', true);
+    say(`${late ? 'while you were away, ' : 'hey! '}you asked me to remind you: ${what}.`, { sticky: true, force: true });
+  };
+
+  /** She starts a conversation: a follow-up, a to-do, your name, or small talk (src/brain/initiative.ts). */
+  const startTalking = async () => {
+    s.starting = true;
+    const topic = pickTopic(memory);
+    let line = topic.fallback;
+    if (s.settings.brain === 'local') {
+      try {
+        const r = await engines.local.opener({ topic: topic.topic, state: innerState(), memory: memory.promptNote(), history: history.current });
+        if (r.text && r.text !== '…') line = r.text;
+      } catch {
+        // no local model: her fixed line is fine
+      }
+    }
+    s.starting = false;
+    const l = latest.current;
+    if (l.chatOpen || l.replying || l.said) return; // you started talking meanwhile (or she's mid-line): yours wins
+    if (topic.followUp) {
+      topic.followUp.followedUp = true;
+      saveMemory();
+    }
+    const today = new Date().toDateString();
+    s.started = { day: today, n: (s.started.day === today ? s.started.n : 0) + 1 };
+    s.lastTalkAt = Date.now();
+    life.wants.drives.company = Math.max(0, life.wants.drives.company - 0.2); // talking scratches the itch a little
+    stageRef.current?.react(Math.random() < 0.5 ? 'ear_wiggle' : 'wave');
+    say(line, { ms: 30_000 }); // half a minute to notice it; click the bubble to answer
+  };
+
   // Hit-testing: the window lets clicks fall through everywhere except on her and her bubble.
   const updateClickable = (x: number, y: number) => {
     const onHer = !!stageRef.current?.hitTest(x, y);
@@ -283,10 +390,10 @@ export function Companion() {
   };
 
   // The latest versions of the handlers above, for listeners set up once.
-  const act = useRef({ summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs });
-  act.current = { summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs };
-  const latest = useRef({ chatOpen, draft, replying, mood: mimi.moodView, notice: mimi.notice });
-  latest.current = { chatOpen, draft, replying, mood: mimi.moodView, notice: mimi.notice };
+  const act = useRef({ summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat });
+  act.current = { summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat };
+  const latest = useRef({ chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice });
+  latest.current = { chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice };
 
   // --- Grab & throw ------------------------------------------------------------------------------------------
   const down = (e: PointerEvent<HTMLDivElement>) => {
@@ -402,7 +509,11 @@ export function Companion() {
       act.current.updateClickable(e.clientX, e.clientY);
     };
     window.addEventListener('pointermove', pointer, { passive: true });
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && latest.current.chatOpen) act.current.closeChat(); };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (latest.current.chatOpen) act.current.closeChat();
+      else { setSaid(''); herLine.current = ''; } // dismiss a reminder or something she said
+    };
     window.addEventListener('keydown', esc);
     const offs = [
       desk.onScreen(() => flight.setBounds(innerWidth, innerHeight, s.pad)),
@@ -432,17 +543,23 @@ export function Companion() {
       desk.onSummon(() => act.current.summon()),
       desk.onCome(() => act.current.come()),
       desk.onSettings((next) => act.current.applySettings({ ...DEFAULT_SETTINGS, ...next })),
+      desk.onMemoryWiped(() => {
+        memory.forgetEverything();
+        act.current.forgetChat(); // the conversation so far goes too, or she could still bring something up
+        act.current.say("…huh. it's like we just met. hi! i'm mimi.");
+      }),
       desk.onBlur(() => { // you clicked into another app: an empty chat closes by itself
         const l = latest.current;
         if (l.chatOpen && !l.draft.trim() && !l.replying) act.current.closeChat(false);
       }),
     ];
+    desk.memoryLoad().then((saved) => { if (saved) memory.data = new Memory(saved).data; });
     return () => {
       window.removeEventListener('pointermove', pointer);
       window.removeEventListener('keydown', esc);
       offs.forEach((off) => off());
     };
-  }, [flight, s]);
+  }, [flight, s, memory]);
 
   // --- Her own life: her drives choose, the body plays it; moments of the day --------------------------------
   useEffect(() => {
@@ -466,6 +583,19 @@ export function Companion() {
         st.react(step.clip);
       }
       if (showThoughts.current) setThoughts(life.thought());
+      // Reminders: when their time comes and you're at the computer (otherwise as soon as you're back).
+      // Waits only if you've been away 5+ minutes (or the screen is locked); then it greets you when you're back.
+      if (!s.locked && s.idle < AWAY_SEC && !l.replying) act.current.remind(now);
+      // Speaking first: every 15 s she considers it (src/brain/initiative.ts decides).
+      if (n % 15 === 0 && !s.starting) {
+        const today = new Date().toDateString();
+        const ok = goodMoment({
+          now, idleSec: s.idle, focus: s.focus, asleep: mood.asleep, locked: s.locked,
+          busy: l.chatOpen || l.replying || !!l.said, company: life.wants.drives.company,
+          lastTalkAt: s.lastTalkAt, todayCount: s.started.day === today ? s.started.n : 0,
+        }, memory.dueFollowUps(now).length > 0);
+        if (ok) act.current.startTalking();
+      }
       // Once a minute, while you're here: anything to say about the time of day?
       if (n % 60 === 0 && s.idle < 60 && !mood.asleep) {
         const line = onTheHour(now);
@@ -473,7 +603,7 @@ export function Companion() {
       }
     }, 1000);
     return () => clearInterval(id);
-  }, [flight, life, s]);
+  }, [flight, life, s, memory]);
 
   const onStage = (st: MimiStage | null) => {
     stageRef.current = st;
@@ -494,7 +624,13 @@ export function Companion() {
         <MimiView className="stage" onStage={onStage} onPoke={() => {}} dragSpin={false} />
       </div>
       {thoughts && <ThoughtsPanel t={thoughts} />}
-      <div ref={bubbleRef} className={`bubble ${visible ? 'on' : ''}`} data-open={visible ? '1' : '0'} aria-live="polite">
+      <div
+        ref={bubbleRef}
+        className={`bubble ${visible ? 'on' : ''} ${said && !chatOpen && !replying ? 'answerable' : ''}`}
+        data-open={visible ? '1' : '0'}
+        aria-live="polite"
+        onClick={() => { if (!chatOpen && !replying && said) openChat(); }} // answer what she said
+      >
         {(said || replying) && (
           <p className="said">
             {said}
