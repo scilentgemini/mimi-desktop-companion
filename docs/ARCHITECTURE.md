@@ -1,0 +1,50 @@
+# How Mimi Desktop works
+
+Mimi is the mascot of **Mauveine Tech**: a small stone-white robot with a mauve visor, modelled in Blender. This
+project is her **desktop companion**: she hovers over your desktop, has moods and wants of her own, and talks with a
+local language model. Her **lab** (where her brains are trained, and her website at mimi.mauveine.tech) is a
+separate project, `mimi`. This project carries its **own copy of her core** (brain, body, chat-brain runtime);
+improvements to her core are copied across by hand when wanted.
+
+Keep everything self-contained: no absolute paths, no files read from outside the repo at runtime
+(`npm run brain:import` takes a path you give it).
+
+## Design decisions
+- **Electron**: one rendering engine on Mac and Windows, so TensorFlow.js/WebGL behaves the same everywhere.
+- **Core separate from body.** Personality, moods, drives, memory and model calls live in `src/brain/`, not in UI.
+  The desktop is one body; the same core could drive others.
+- **Swappable language engine** (`src/brain/engine.ts`). Today: a **local model via Ollama** (free, private,
+  offline), with her own tiny chat-brain as the fallback. A hosted model would be another `Engine`, with any API key
+  kept in Electron's main process, never in the page.
+- **She decides what to do herself**: drives + softmax (`src/brain/drives.ts`), not scripted rules.
+- **No training on the desktop** (battery). She trains in her lab; her best brain is imported here.
+- Stack: Electron + Vite + React 19 + TypeScript, TensorFlow.js (her chat-brain), three.js (her body).
+
+## Layout
+| Path | What |
+|---|---|
+| `electron/main.js` | Main process: one transparent, click-through, always-on-top window over the primary display's work area; tray menu with **settings** (Brain, Size, Speed, Personality, Replies, Summon shortcut, Stay put, Show her thoughts; Start at login once packaged) saved to `settings.json` in the app's data folder (`~/Library/Application Support/Mimi`, `%APPDATA%\Mimi`) and sent live to the page; hotkey (default `Cmd/Ctrl+Shift+Space`); OS senses → page: cursor anywhere (~30 Hz), idle seconds + `focus` (typing rhythm inferred from input while the cursor is still, never which keys), lock/sleep; the only route to Ollama (`mimi:ollama`, localhost:11434/api/chat only) and its warm-up |
+| `electron/preload.cjs` | exposes only `window.desk` to the page (typed in `src/companion/desk.ts`; a no-op stub in a plain browser) |
+| `src/companion/` | Her desktop body. `Companion.tsx` wires everything: hit-test → click-through, grab/throw, chat bubble, senses → mind, engine choice + fallback, body acts, settings, and the frame-rate budget `FPS` → `stage.setFps()` (60 moving / 40 cursor moving / 30 chatting / 24 hovering / 12 away / 10 asleep / 0 locked; each frame per second costs ~0.5% of a CPU core, mostly Chromium compositing the full-screen transparent window). `flight.ts` (hover / fly / held / thrown + lean), `life.ts` (plays her drives on screen; a 4×3 grid of last-visited areas; nap corner), `settings.ts` (what tray choices mean), `useReplyBrain.ts` (loads her chat-brain, replies only). Dev hook `window.__mimi` (`life`, `flight`, `stage()`, `s()`; `s().forceFps` pins the frame rate for measuring) |
+| `src/brain/` | Her core. `mood.ts` (`Mind`: energy/happiness/patience), `behaviour.ts` (mood → reactions + posture), `intent.ts` + `intents.json` (her "ears": a tiny classifier), `drives.ts` (`Wants`: curiosity/company/space, softmax choice, `IMPULSIVENESS`), `engine.ts` (`Engine` interface), `persona.ts` (who she is for a language model: `PERSONA`, `stateNote()`, the `act` tool, `toActs()`/`tidy()`), `engines.ts` (`OllamaEngine`, `TinyEngine`), `moments.ts` (good morning / welcome back / late / lunch) |
+| `src/body/` | `stage.js` + `face.js`: her three.js body, with `hitTest()` (one-pixel GPU probe), `lookAt()`, `setFps()`, `dragSpin` option. `gestures.ts` plays reactions/posture on the stage. `MimiView.tsx` |
+| `src/mimi/useMimi.ts` | body + ears + mood wiring (`notice(sense)`, `hear(text)`, `setBusy`) |
+| `src/chat-brain/` | her tiny transformer runtime (`transformer.ts`, `chatTrainer.ts`, `chats.ts`, `sample.ts`) and a load-only `memory.ts`. Must match the lab's model shape, or her saved brain won't load |
+| `public/brain/mimi-chat.json` | her trained chat-brain (~5.5 MB, imported from the lab) |
+| `public/models/mimi.glb` | her 3D model |
+| `corpus/chats.txt` | her chats (needed to build the chat-brain's trainer; the lab owns the real one) |
+
+## Model facts (from the Blender pipeline)
+- Bones: `root, torso, head, eyes_look, eyeL, eyeR, earL, earR, armL, armR`.
+- Clips: `blink, ear_wiggle, hop, idle, look_around, nod, point_left, point_right, settle, think, travel, wave`.
+- Morph targets: `blink_L/R, happy_L/R, wide_L/R`.
+
+## Commands
+```
+npm install
+npm run dev                 # Vite (port 5180) + Electron with hot reload; add -- --remote-debugging-port=9229 to inspect
+npm run build && npm start  # built version (dist/, served as app://mimi/)
+npm run brain:import -- <path to the lab's public/brain/mimi-chat.json>
+```
+Ollama (for the local model): `brew install ollama`, `ollama serve` (or `brew services start ollama`),
+`ollama pull bonsai-2:4b` (1.6 GB; ~1.2–1.7 s to the first word on an Apple M5).

@@ -1,0 +1,539 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react';
+import * as tf from '@tensorflow/tfjs';
+import { MimiView } from '../body/MimiView';
+import type { MimiStage } from '../body/stage';
+import { useMimi } from '../mimi/useMimi';
+import { onReturn, onTheHour } from '../brain/moments';
+import { moodWord } from '../brain/behaviour';
+import type { BodyAct, Engine, Reply } from '../brain/engine';
+import { OllamaEngine, TinyEngine } from '../brain/engines';
+import type { Turn } from '../brain/engine';
+import { desk } from './desk';
+import { Flight } from './flight';
+import { Life, type Thought } from './life';
+import { DEFAULT_SETTINGS, IMPULSE, REPLY_TEMP, SIZE_PX, SPEED, type Settings } from './settings';
+import { useReplyBrain } from './useReplyBrain';
+
+// Mimi's desktop body. The window covers the whole screen but is see-through and click-through; only she
+// (and her speech bubble) catch the mouse. Same mind, ears and chat-brain as the website (useMimi, useReplyBrain);
+// what's new here is a body that flies (flight.ts), drives that decide what she does (src/brain/drives.ts,
+// played by life.ts) and OS senses (electron/main.js).
+
+// Size, speed, impulsiveness and reply style come from the tray menu: see settings.ts.
+const AWAY_SEC = 5 * 60; // no input on the computer this long = you're away
+const TYPE_MS = 22; // per letter when she "types" an answer that arrived all at once (the local model's)
+const FORGET_CHAT_MS = 3 * 60_000; // a new conversation after this long without one
+const POS_KEY = 'mimi-desk-pos';
+
+// How often she's drawn. A 120 Hz screen redrawing a hovering robot all day was her biggest battery cost (~37% of a
+// CPU core), so she only gets every frame when something moves fast. Tune freely: these are frames per second.
+const FPS = {
+  moving: 60, // flying, held, thrown, playing a clip, thinking out loud
+  watching: 40, // your cursor just moved: her head and eyes follow it
+  chatting: 30, // bubble open, nothing else happening
+  hovering: 24, // just bobbing: a 4 px bob moves under a pixel per frame at this rate
+  away: 12, // you've left the keyboard
+  asleep: 10,
+  locked: 0, // screen locked or the Mac asleep: nobody can see her, so she isn't drawn at all
+};
+
+function startPos(): [number, number] {
+  try {
+    const p = JSON.parse(localStorage.getItem(POS_KEY) ?? 'null');
+    if (p) return [p.x * innerWidth, p.y * innerHeight];
+  } catch {
+    // first time: default spot
+  }
+  return [innerWidth - 120, innerHeight - 100];
+}
+
+const inside = (r: DOMRect, x: number, y: number, m = 6) => x >= r.left - m && x <= r.right + m && y >= r.top - m && y <= r.bottom + m;
+
+export function Companion() {
+  const mimi = useMimi();
+  const brain = useReplyBrain();
+  const stageRef = useRef<MimiStage | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const flight = useMemo(() => new Flight(...startPos()), []);
+  const life = useMemo(() => new Life(), []);
+  // Dev only: poke at her from the DevTools console (`__mimi.life.thought()`, `__mimi.life.wants.drives`).
+  if (import.meta.env.DEV) (window as unknown as { __mimi: object }).__mimi = { life, flight, stage: () => stageRef.current, s: () => s };
+  // Per-frame / per-sense state that must not re-render React.
+  const s = useRef({
+    cursor: { x: -1e4, y: -1e4 },
+    focus: 0,
+    idle: 0,
+    awaySince: 0,
+    settings: DEFAULT_SETTINGS,
+    size: SIZE_PX.medium, // her canvas, px
+    pad: Math.round(SIZE_PX.medium * 0.38), // her centre stays this far inside the screen edges
+    speed: 1,
+    clickable: false,
+    over: false,
+    press: null as null | { x: number; y: number; ox: number; oy: number; moved: boolean },
+    thrown: false,
+    travelling: false,
+    orderedUntil: 0,
+    cursorAt: 0, // when the cursor last moved
+    locked: false, // screen locked / Mac asleep
+    fps: 0,
+    forceFps: -1, // dev measuring only (__mimi.s().forceFps = 24): pin her rate; -1 = pick it as usual
+  }).current;
+  const [thoughts, setThoughts] = useState<Thought | null>(null); // "Show her thoughts" (tray), null = hidden
+  const showThoughts = useRef(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [said, setSaid] = useState('');
+  const [replying, setReplying] = useState(false);
+  const [draft, setDraft] = useState('');
+  const history = useRef<Turn[]>([]);
+  const lastChatAt = useRef(0);
+  const talkRef = useRef(0);
+  const sayTimer = useRef(0);
+  const [brainNote, setBrainNote] = useState(''); // which brain answered, when it's not the one you picked
+  // Her engines (src/brain/engines.ts): a local model through Ollama, and her own tiny chat-brain as the fallback.
+  const engines = useMemo(() => {
+    const temp = () => REPLY_TEMP[s.settings.replies];
+    return {
+      local: new OllamaEngine(() => s.settings.localModel, (body) => desk.ollama(body), () => temp() + 0.2),
+      tiny: new TinyEngine(() => brain.ref.current, temp, () => tf.nextFrame()),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // --- Speech ------------------------------------------------------------------------------------------------
+  /** Something she says on her own: shows for a while, unless you're mid-conversation. */
+  const say = (line: string) => {
+    if (chatOpen || replying) return;
+    clearTimeout(sayTimer.current);
+    setSaid(line);
+    sayTimer.current = window.setTimeout(() => setSaid(''), 3500 + line.length * 60);
+  };
+
+  const openChat = () => {
+    clearTimeout(sayTimer.current);
+    if (Date.now() - lastChatAt.current > FORGET_CHAT_MS) {
+      history.current = [];
+      setSaid('');
+    }
+    setChatOpen(true);
+    desk.focus(); // take the keyboard (she's otherwise a window that never has focus)
+    setTimeout(() => inputRef.current?.focus(), 60);
+  };
+
+  const closeChat = (giveBack = true) => {
+    setChatOpen(false);
+    setDraft('');
+    if (!replying) sayTimer.current = window.setTimeout(() => setSaid(''), 2500);
+    if (giveBack) desk.release(); // keyboard back to the app you were in
+  };
+
+  const send = async (e: FormEvent) => {
+    e.preventDefault();
+    const message = draft.trim();
+    if (!message || replying) return;
+    const id = ++talkRef.current;
+    // Ears + mood + body react at once, exactly like on the website; then her brain answers.
+    const h = mimi.hear(message);
+    mimi.notice({ type: 'heard', intent: h?.intent ?? 'other' }, h?.reaction, null);
+    life.feel('heard');
+    setDraft('');
+    setSaid('');
+    setBrainNote('');
+    setReplying(true);
+    mimi.setBusy('reply', true); // eyes pulse while she thinks
+    const mood = mimi.moodView;
+    const thought = life.thought();
+    const req = {
+      history: history.current,
+      message,
+      state: {
+        mood: mood?.mood ?? { energy: 0.6, happiness: 0.6, patience: 1 },
+        moodWord: mood ? moodWord(mood.mood, mood.asleep) : 'calm',
+        asleep: !!mood?.asleep,
+        drives: thought.drives,
+        doing: thought.action === 'busy' || thought.action === 'nap' ? undefined : ACTION_WORDS[thought.action],
+        youBusy: s.focus > 0.45,
+        now: new Date(),
+      },
+      onText: (soFar: string) => { if (id === talkRef.current) setSaid(soFar); },
+    };
+    const picked: Engine = s.settings.brain === 'local' ? engines.local : engines.tiny;
+    let reply: Reply;
+    try {
+      try {
+        reply = await picked.reply(req);
+      } catch {
+        if (picked === engines.tiny) throw new Error('no brain');
+        reply = await engines.tiny.reply(req); // local model unavailable: her own brain answers instead
+        if (id === talkRef.current) setBrainNote('her own little brain (local model not running)');
+      }
+      if (id !== talkRef.current) return;
+      mimi.setBusy('reply', false);
+      act.current.doActs(reply.acts);
+      const text = reply.text || (reply.acts.length ? '' : '…');
+      if (!text) { // she only moved; nothing to say in the bubble
+        setSaid('');
+        return;
+      }
+      if (reply.engine === engines.local.name) {
+        for (let i = 1; i <= text.length; i++) { // the local model answers all at once: she types it out
+          if (id !== talkRef.current) return;
+          setSaid(text.slice(0, i));
+          await new Promise((r) => setTimeout(r, TYPE_MS));
+        }
+      }
+      setSaid(text);
+      history.current = [...history.current, { who: 'you' as const, text: message }, { who: 'mimi' as const, text }].slice(-8);
+      lastChatAt.current = Date.now();
+    } catch {
+      if (id === talkRef.current) setSaid('…my brain is still waking up. try again in a moment?');
+    } finally {
+      if (id === talkRef.current) setReplying(false);
+      mimi.setBusy('reply', false);
+    }
+  };
+
+  /** Her body plays what her brain chose (only real clips and moves get this far: persona.ts filters them). */
+  const doActs = (acts: BodyAct[]) => {
+    const st = stageRef.current;
+    for (const a of acts) {
+      if ('clip' in a) st?.react(a.clip, true);
+      else if ('express' in a) st?.express(a.express, 1800);
+      else if (a.move === 'come_closer') { obey(10_000); flight.goTo(...besideCursor(), 520 * s.speed); }
+      else if (a.move === 'give_space') {
+        obey(10_000);
+        const x = s.cursor.x < innerWidth / 2 ? innerWidth - s.pad : s.pad;
+        flight.goTo(x, innerHeight - s.pad, 420 * s.speed);
+      } else if (a.move === 'explore') {
+        obey(8_000);
+        flight.goTo(s.pad + Math.random() * (innerWidth - 2 * s.pad), s.pad + Math.random() * (innerHeight - 2 * s.pad), 420 * s.speed);
+      }
+    }
+  };
+
+  // --- Orders ------------------------------------------------------------------------------------------------
+  /** A spot beside the cursor (on the roomier side), never on top of what you're pointing at. */
+  const besideCursor = () => {
+    const side = s.cursor.x > innerWidth / 2 ? -1 : 1;
+    const x = s.cursor.x > -1e3 ? s.cursor.x + side * 170 : innerWidth / 2;
+    const y = s.cursor.y > -1e3 ? s.cursor.y + 20 : innerHeight / 2;
+    return [x, y] as const;
+  };
+  const obey = (ms: number) => { s.orderedUntil = Date.now() + ms; }; // her own plans wait while she does as asked
+  const summon = () => { // hotkey: come here and listen
+    obey(20_000);
+    flight.goTo(...besideCursor(), 900 * s.speed);
+    openChat();
+  };
+  const come = () => { // tray: "call her over"
+    obey(10_000);
+    flight.goTo(...besideCursor(), 700 * s.speed);
+    stageRef.current?.react('wave', true);
+  };
+  const cameBack = (awayMs: number) => {
+    mimi.notice({ type: 'returned', awayMs }); // her mind: happier, awake, a wave or a hop
+    life.feel('returned');
+    obey(8_000);
+    flight.goTo(...besideCursor(), 520 * s.speed);
+    const line = onReturn(awayMs);
+    if (line) say(line);
+  };
+
+  // Hit-testing: the window lets clicks fall through everywhere except on her and her bubble.
+  const updateClickable = (x: number, y: number) => {
+    const onHer = !!stageRef.current?.hitTest(x, y);
+    const b = bubbleRef.current;
+    const onBubble = !!b && b.dataset.open === '1' && inside(b.getBoundingClientRect(), x, y);
+    const want = !!s.press || onHer || onBubble;
+    if (want !== s.clickable) {
+      s.clickable = want;
+      desk.setClickable(want);
+    }
+    if (onHer && !s.over) {
+      mimi.notice({ type: 'near' });
+      life.feel('near');
+    }
+    s.over = onHer;
+    if (bodyRef.current) bodyRef.current.style.cursor = s.press?.moved ? 'grabbing' : onHer ? 'grab' : '';
+  };
+
+  /** New choices from the tray: applied live, nothing reloads. */
+  const applySettings = (next: Settings) => {
+    const was = s.settings;
+    s.settings = next;
+    s.size = SIZE_PX[next.size];
+    s.pad = Math.round(s.size * 0.38);
+    s.speed = SPEED[next.speed];
+    life.wants.impulsiveness = IMPULSE[next.personality];
+    if (bodyRef.current) {
+      bodyRef.current.style.width = bodyRef.current.style.height = `${s.size}px`;
+      stageRef.current?.resize(true); // her drawing buffer follows the new size
+    }
+    flight.setBounds(innerWidth, innerHeight, s.pad);
+    showThoughts.current = next.showThoughts;
+    if (!next.showThoughts) setThoughts(null);
+    if (next.size !== was.size) stageRef.current?.react('ear_wiggle'); // she notices she changed size
+  };
+
+  // The latest versions of the handlers above, for listeners set up once.
+  const act = useRef({ summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs });
+  act.current = { summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs };
+  const latest = useRef({ chatOpen, draft, replying, mood: mimi.moodView, notice: mimi.notice });
+  latest.current = { chatOpen, draft, replying, mood: mimi.moodView, notice: mimi.notice };
+
+  // --- Grab & throw ------------------------------------------------------------------------------------------
+  const down = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !stageRef.current?.hitTest(e.clientX, e.clientY)) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    s.press = { x: e.clientX, y: e.clientY, ox: flight.x - e.clientX, oy: flight.y - e.clientY, moved: false };
+  };
+  const move = (e: PointerEvent<HTMLDivElement>) => {
+    const p = s.press;
+    if (!p) return;
+    if (!p.moved) {
+      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < 5) return; // still a click
+      p.moved = true;
+      flight.grab(e.clientX + p.ox, e.clientY + p.oy);
+      stageRef.current?.express('wide'); // whoa, picked up
+    }
+    flight.moveHand(e.clientX + p.ox, e.clientY + p.oy);
+  };
+  const up = () => {
+    const p = s.press;
+    s.press = null;
+    if (!p) return;
+    if (p.moved) {
+      flight.release();
+      s.thrown = true;
+      stageRef.current?.express(null);
+      mimi.notice({ type: 'dragged' });
+      life.feel('dragged');
+    } else {
+      mimi.notice({ type: 'poked' });
+      life.feel('poked');
+      if (chatOpen) closeChat();
+      else openChat();
+    }
+  };
+
+  // --- Every frame: fly, place her and her bubble, pose her body ----------------------------------------------
+  useEffect(() => {
+    let raf = 0, last = performance.now(), savedAt = 0;
+    flight.setBounds(innerWidth, innerHeight, s.pad);
+    /** The rate that fits this moment (see FPS). */
+    const pickFps = (now: number) => {
+      const l = latest.current;
+      if (s.forceFps >= 0) return s.forceFps;
+      if (s.locked) return FPS.locked;
+      if (flight.mode !== 'hover' || s.press || l.replying || stageRef.current?.isBusy()) return FPS.moving;
+      if (l.mood?.asleep) return FPS.asleep;
+      if (now - s.cursorAt < 600) return FPS.watching;
+      if (l.chatOpen) return FPS.chatting;
+      if (s.idle > 60) return FPS.away;
+      return FPS.hovering;
+    };
+    const frame = (now: number) => {
+      raf = requestAnimationFrame(frame);
+      const fps = pickFps(now);
+      if (fps !== s.fps) {
+        s.fps = fps;
+        stageRef.current?.setFps(fps);
+      }
+      // Same cap for moving her on screen: shifting her by a pixel also makes the system redraw the window.
+      if (fps === 0 || now - last < 1000 / fps - 2) return;
+      const SIZE = s.size;
+      const asleep = latest.current.mood?.asleep ?? false;
+      const f = flight.step((now - last) / 1000, asleep);
+      last = now;
+      const body = bodyRef.current;
+      if (body) body.style.transform = `translate3d(${f.x - SIZE / 2}px, ${f.y - SIZE / 2 + f.bob}px, 0)`;
+      // Bubble beside her head, on the side with more room; kept on screen.
+      const b = bubbleRef.current;
+      if (b) {
+        const left = f.x > innerWidth / 2;
+        const bx = left ? f.x - SIZE * 0.28 - b.offsetWidth : f.x + SIZE * 0.28;
+        const by = f.y - SIZE * 0.42 + f.bob;
+        b.dataset.side = left ? 'left' : 'right';
+        b.style.transform = `translate3d(${Math.max(8, Math.min(innerWidth - b.offsetWidth - 8, bx))}px, ${Math.max(8, Math.min(innerHeight - b.offsetHeight - 8, by))}px, 0)`;
+      }
+      const st = stageRef.current;
+      if (st) {
+        st.setPose({ lean: f.lean, tip: f.tip, spin: f.spin, vx: f.vx, vy: f.vy, moving: f.mode !== 'hover' });
+        // Long trips get the "travel" clip (and its landing "settle"); short hops are just the lean.
+        const far = flight.remaining();
+        if (!s.travelling && f.mode === 'fly' && far > 260) { s.travelling = true; st.setTravelling(true); }
+        if (s.travelling && (f.mode !== 'fly' || far < 70)) { s.travelling = false; st.setTravelling(false); }
+        if (f.landed && s.thrown) { s.thrown = false; st.react('settle'); }
+      }
+      if (now - savedAt > 5000) {
+        savedAt = now;
+        try {
+          localStorage.setItem(POS_KEY, JSON.stringify({ x: f.x / innerWidth, y: f.y / innerHeight }));
+        } catch {
+          // no storage: she starts in her default spot next time
+        }
+      }
+    };
+    raf = requestAnimationFrame(frame);
+    const resized = () => flight.setBounds(innerWidth, innerHeight, s.pad);
+    window.addEventListener('resize', resized);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', resized);
+    };
+  }, [flight, s]);
+
+  // --- Senses from the OS ------------------------------------------------------------------------------------
+  useEffect(() => {
+    const pointer = (e: globalThis.PointerEvent) => { // forwarded moves while click-through, and in a plain browser
+      s.cursor = { x: e.clientX, y: e.clientY };
+      s.cursorAt = performance.now();
+      act.current.updateClickable(e.clientX, e.clientY);
+    };
+    window.addEventListener('pointermove', pointer, { passive: true });
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && latest.current.chatOpen) act.current.closeChat(); };
+    window.addEventListener('keydown', esc);
+    const offs = [
+      desk.onScreen(() => flight.setBounds(innerWidth, innerHeight, s.pad)),
+      desk.onCursor((p) => {
+        s.cursor = p;
+        s.cursorAt = performance.now();
+        stageRef.current?.lookAt(p.x, p.y); // her eyes follow you anywhere on screen
+        act.current.updateClickable(p.x, p.y);
+      }),
+      desk.onActivity((a) => {
+        s.focus = a.focus;
+        s.idle = a.idle;
+        if (a.idle >= AWAY_SEC && !s.awaySince) s.awaySince = Date.now() - a.idle * 1000;
+        if (a.idle < 1) {
+          s.locked = false; // any input means the screen is on again
+          if (s.awaySince) {
+            act.current.cameBack(Date.now() - s.awaySince);
+            s.awaySince = 0;
+          } else latest.current.notice({ type: 'activity' }); // you're here: she won't doze off on you
+        }
+      }),
+      desk.onAway(() => { // screen locked or the Mac going to sleep
+        if (!s.awaySince) s.awaySince = Date.now();
+        s.locked = true;
+      }),
+      desk.onBack(() => { s.locked = false; }),
+      desk.onSummon(() => act.current.summon()),
+      desk.onCome(() => act.current.come()),
+      desk.onSettings((next) => act.current.applySettings({ ...DEFAULT_SETTINGS, ...next })),
+      desk.onBlur(() => { // you clicked into another app: an empty chat closes by itself
+        const l = latest.current;
+        if (l.chatOpen && !l.draft.trim() && !l.replying) act.current.closeChat(false);
+      }),
+    ];
+    return () => {
+      window.removeEventListener('pointermove', pointer);
+      window.removeEventListener('keydown', esc);
+      offs.forEach((off) => off());
+    };
+  }, [flight, s]);
+
+  // --- Her own life: her drives choose, the body plays it; moments of the day --------------------------------
+  useEffect(() => {
+    let n = 0;
+    const id = setInterval(() => {
+      n++;
+      const now = Date.now();
+      const l = latest.current;
+      const mood = l.mood;
+      const st = stageRef.current;
+      if (!mood || !st) return;
+      const engaged = l.chatOpen || !!s.press || flight.mode === 'held' || flight.mode === 'thrown' || now < s.orderedUntil;
+      const step = life.tick({
+        now, mood: mood.mood, asleep: mood.asleep, focus: s.focus, idleSec: s.idle, cursor: s.cursor,
+        at: { x: flight.x, y: flight.y }, flying: flight.mode === 'fly',
+        screen: { w: innerWidth, h: innerHeight, pad: s.pad }, stayPut: s.settings.stayPut, engaged,
+      });
+      if (step?.go) flight.goTo(step.go.x, step.go.y, step.go.speed * s.speed);
+      if (step?.clip) {
+        if (step.happy) st.express('happy', 2000);
+        st.react(step.clip);
+      }
+      if (showThoughts.current) setThoughts(life.thought());
+      // Once a minute, while you're here: anything to say about the time of day?
+      if (n % 60 === 0 && s.idle < 60 && !mood.asleep) {
+        const line = onTheHour(now);
+        if (line) act.current.say(line);
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [flight, life, s]);
+
+  const onStage = (st: MimiStage | null) => {
+    stageRef.current = st;
+    mimi.viewProps.onStage(st);
+    if (!st) return;
+    const line = onReturn(0); // first start of the day in the morning: "good morning!"
+    if (line) {
+      st.react('wave');
+      act.current.say(line);
+    }
+  };
+
+  const visible = chatOpen || !!said || replying;
+  return (
+    <>
+      <div ref={bodyRef} className="mimi-body" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+        <MimiView className="stage" onStage={onStage} onPoke={() => {}} dragSpin={false} />
+      </div>
+      {thoughts && <ThoughtsPanel t={thoughts} />}
+      <div ref={bubbleRef} className={`bubble ${visible ? 'on' : ''}`} data-open={visible ? '1' : '0'} aria-live="polite">
+        {(said || replying) && (
+          <p className="said">
+            {said}
+            {replying && <span className="caret" />}
+          </p>
+        )}
+        {chatOpen && !said && !replying && <p className="hint">hi! what is it?</p>}
+        {replying && !said && <p className="hint thinking">thinking…</p>}
+        {brainNote && !replying && <p className="hint note">{brainNote}</p>}
+        {chatOpen && (
+          <form onSubmit={send}>
+            <input
+              ref={inputRef}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={replying ? '' : 'say something…'}
+              aria-label="Your message"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </form>
+        )}
+      </div>
+    </>
+  );
+}
+
+const ACTION_WORDS: Record<Thought['action'], string> = {
+  explore: 'exploring', look_around: 'looking around', approach: 'coming to see you', watch: 'watching you',
+  show_off: 'showing off', retreat: 'giving you room', rest: 'resting', nap: 'napping', busy: 'with you',
+};
+
+/** "Show her thoughts": her drives as bars, what she's doing, and how likely each choice was last time. */
+function ThoughtsPanel({ t }: { t: Thought }) {
+  const probs = t.probs ? (Object.entries(t.probs) as [Thought['action'], number][]).sort((a, b) => b[1] - a[1]) : [];
+  return (
+    <aside className="thoughts" aria-live="off">
+      <p className="now">{ACTION_WORDS[t.action]}</p>
+      {(Object.entries(t.drives) as [string, number][]).map(([k, v]) => (
+        <div key={k} className="drive">
+          <span>{k}</span>
+          <i style={{ width: `${Math.round(v * 100)}%` }} />
+        </div>
+      ))}
+      {probs.length > 0 && (
+        <p className="odds">
+          last choice: {probs.slice(0, 4).map(([a, p]) => `${ACTION_WORDS[a]} ${Math.round(p * 100)}%`).join(' · ')}
+        </p>
+      )}
+    </aside>
+  );
+}

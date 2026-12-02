@@ -1,0 +1,41 @@
+// Types for stage.js (Mimi's three.js body).
+export type Clip =
+  | 'idle' | 'blink' | 'ear_wiggle' | 'hop' | 'look_around' | 'nod'
+  | 'point_left' | 'point_right' | 'settle' | 'think' | 'travel' | 'wave';
+
+export type Expression = 'happy' | 'wide' | null;
+
+export interface MimiStage {
+  dispose(): void;
+  /** Play a one-shot clip (random friendly reaction when omitted). Ignored while another one plays, unless `interrupt`. */
+  react(name?: Clip, interrupt?: boolean): void;
+  resize(force?: boolean): void;
+  /** think clip + pulsing eye glow while true */
+  think(on: boolean): void;
+  express(name: Expression, ms?: number): void;
+  smile(on: boolean): void;
+  /** Eye glow: 1 normal, ~0.3 asleep, >1.05 pulses (thinking). */
+  glow(v: number): void;
+  /** Lid droop 0..1 (1 = the sleepy look). */
+  drowsy(v: number): void;
+  attend(el: Element | null): void;
+  pointAt(el: Element): boolean;
+  setSleepAllowed(on: boolean): void;
+  /** spin in turns; lean/tip in radians; lift in metres; vx/vy her speed on screen (px/s, swings her arms); moving = flying. */
+  setPose(pose: Partial<{ spin: number; lean: number; tip: number; lift: number; follow: number; vx: number; vy: number; moving: boolean }>): void;
+  /** True when this window point is on her body (raycast against her meshes). */
+  hitTest(clientX: number, clientY: number): boolean;
+  /** Cap how often she's drawn (frames per second); 120+ = every screen refresh, 0 = stop drawing. */
+  setFps(fps: number): void;
+  /** Look at a window point, even far outside her canvas. */
+  lookAt(clientX: number, clientY: number): void;
+  setTravelling(on: boolean): void;
+  has(name: Clip): boolean;
+  isBusy(): boolean;
+  justDragged(): boolean;
+}
+
+export function createMimiStage(
+  host: HTMLElement,
+  opts?: { reduced?: boolean; onReady?: () => void; floorShadow?: boolean; dragSpin?: boolean },
+): MimiStage;

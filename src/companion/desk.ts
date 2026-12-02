@@ -1,0 +1,41 @@
+// The OS bridge from electron/preload.cjs, typed. Opened as a plain web page (no Electron) everything here is a
+// quiet no-op, so index.html still works in a browser for quick looks: she just can't see past the window.
+
+type Off = () => void;
+type On<T> = (fn: (data: T) => void) => Off;
+import type { Settings } from './settings';
+import type { OllamaChatResponse } from '../brain/engines';
+
+export type Activity = { idle: number; focus: number };
+
+export type Desk = {
+  platform: string;
+  onScreen: On<{ x: number; y: number; width: number; height: number }>;
+  onCursor: On<{ x: number; y: number }>;
+  onActivity: On<Activity>;
+  onAway: On<string>;
+  onBack: On<string>;
+  onSummon: On<void>;
+  onCome: On<void>;
+  onBlur: On<void>;
+  onSettings: On<Partial<Settings>>;
+  setClickable(on: boolean): void;
+  /** One chat request to the local Ollama server, through the main process. */
+  ollama(body: object): Promise<OllamaChatResponse>;
+  ollamaStatus(): Promise<{ running: boolean; hasModel: boolean }>;
+  focus(): void;
+  release(): void;
+};
+
+const none: On<never> = () => () => {};
+const stub: Desk = {
+  platform: 'web',
+  onScreen: none, onCursor: none, onActivity: none, onAway: none, onBack: none,
+  onSummon: none, onCome: none, onBlur: none, onSettings: none,
+  setClickable: () => {}, focus: () => {}, release: () => {},
+  ollama: async () => ({ error: 'ollama-unreachable' }), // a plain browser has no main process to ask
+  ollamaStatus: async () => ({ running: false, hasModel: false }),
+};
+
+export const desk: Desk = (window as unknown as { desk?: Desk }).desk ?? stub;
+export const inElectron = desk !== stub;

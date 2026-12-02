@@ -1,0 +1,62 @@
+@import '@fontsource-variable/plus-jakarta-sans';
+
+/* Mimi on the desktop: everything is transparent except her and her bubble. Palette from mauveine.tech. */
+:root {
+  --surface: #f7f6f3;
+  --ink: #1d1a21;
+  --muted: #615b65;
+  --line: #d7d2cc;
+  --mauve: #8d029b;
+  --font: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  --mono: ui-monospace, 'SF Mono', 'Cascadia Code', Consolas, monospace;
+  color-scheme: light;
+  font-family: var(--font);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #1d1a21;
+    --ink: #eeece8;
+    --muted: #a59fa9;
+    --line: #3a3540;
+    --mauve: #d26be0;
+    color-scheme: dark;
+  }
+}
+
+html, body, #root { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+body { user-select: none; -webkit-font-smoothing: antialiased; }
+
+.mimi-body { position: fixed; left: 0; top: 0; width: 190px; height: 190px; will-change: transform; touch-action: none; }
+.mimi-body .stage { width: 100%; height: 100%; }
+
+.bubble {
+  position: fixed; left: 0; top: 0; width: max-content; max-width: 260px; min-width: 120px;
+  padding: 10px 12px; border-radius: 14px; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--mauve); box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+  opacity: 0; pointer-events: none; transition: opacity .2s; will-change: transform;
+}
+.bubble.on { opacity: 1; pointer-events: auto; }
+.bubble p { margin: 0; font: 14px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; max-height: 9em; overflow: auto; }
+.bubble .hint { color: var(--muted); }
+.bubble form { margin-top: 8px; }
+.bubble .said + form { border-top: 1px solid var(--line); padding-top: 8px; }
+.bubble input {
+  width: 100%; border: 0; outline: none; background: transparent; color: var(--ink); font: 14px var(--font); user-select: text;
+}
+.caret { display: inline-block; width: 7px; height: 1em; margin-left: 1px; vertical-align: -2px; background: var(--mauve); animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+
+/* "Show her thoughts" (tray): a small glass card in the top-left corner. */
+.thoughts {
+  position: fixed; left: 16px; top: 16px; width: 230px; padding: 12px 14px; border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--line);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.14); color: var(--ink); font: 12px/1.4 var(--font); pointer-events: none;
+}
+.thoughts .now { margin: 0 0 8px; font-weight: 600; font-size: 14px; color: var(--mauve); }
+.thoughts .drive { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 8px; margin: 4px 0; }
+.thoughts .drive span { color: var(--muted); }
+.thoughts .drive i { display: block; height: 6px; border-radius: 3px; background: var(--mauve); min-width: 2px; transition: width .6s; }
+.thoughts .odds { margin: 8px 0 0; color: var(--muted); font-size: 11px; }
+.bubble .thinking { animation: pulse 1.2s ease-in-out infinite; }
+.bubble .note { margin-top: 6px; font-size: 11px; }
+@keyframes pulse { 50% { opacity: 0.4; } }

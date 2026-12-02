@@ -1,0 +1,56 @@
+{
+  "threshold": 0.5,
+  "intents": {
+    "greeting": {
+      "reaction": { "clip": "wave" },
+      "examples": [
+        "hello", "hi", "hey", "hiya", "heya", "yo", "sup", "hello there", "hi there", "hey there", "hello mimi",
+        "hi mimi", "hey mimi", "good morning", "good afternoon", "good evening", "morning", "namaste", "namaskar",
+        "k cha", "kasto cha", "howdy", "greetings", "how are you", "how are you doing", "how's it going", "what's up",
+        "nice to meet you", "hey hey", "oh hi"
+      ]
+    },
+    "goodbye": {
+      "reaction": { "clip": "wave", "express": "happy", "ms": 1800 },
+      "examples": [
+        "bye", "goodbye", "bye bye", "see you", "see ya", "see you later", "see you soon", "later", "good night",
+        "night night", "gotta go", "i have to go", "i'm leaving", "take care", "farewell", "catch you later",
+        "bye mimi", "talk to you later", "until next time", "cya"
+      ]
+    },
+    "thanks": {
+      "reaction": { "clip": "nod", "express": "happy", "ms": 1500 },
+      "examples": [
+        "thanks", "thank you", "thank you so much", "thanks a lot", "thx", "ty", "many thanks", "cheers",
+        "thanks mimi", "thank you mimi", "appreciate it", "i appreciate that", "much appreciated", "dhanyabad",
+        "that helped", "thanks for that", "you're a lifesaver", "nice one thanks"
+      ]
+    },
+    "praise": {
+      "reaction": { "clip": "hop" },
+      "examples": [
+        "you're cute", "you are so cute", "cute robot", "good job", "well done", "great job", "you're amazing",
+        "you're the best", "i love you", "love you mimi", "good girl", "nice work", "awesome", "you're so smart",
+        "clever robot", "you did it", "bravo", "you're adorable", "so cool", "you're great"
+      ]
+    },
+    "question": {
+      "reaction": { "clip": "think" },
+      "examples": [
+        "what is this?", "who are you?", "what's your name?", "what can you do?", "how does this work?", "why?",
+        "where are you from?", "what do you know?", "can you help me?", "do you understand me?",
+        "what is mauveine tech?", "how do you learn?", "are you a robot?", "what are you doing?", "how old are you?",
+        "is this real?", "what does loss mean?", "can you talk?", "which one?", "really?", "how are you?"
+      ]
+    },
+    "other": {
+      "reaction": { "clip": "ear_wiggle" },
+      "examples": [
+        "mimi", "the weather is nice today", "i like pizza", "trekking agencies in nepal", "booking system",
+        "the cat sat on the mat", "blue", "123", "asdf", "tell me a story", "dashboards and internal tools",
+        "permits and guides", "lorem ipsum", "i went to the shop", "the model is training", "ok", "hmm", "keyboard",
+        "spreadsheet", "random words here", "once upon a time", "the market scan says"
+      ]
+    }
+  }
+}

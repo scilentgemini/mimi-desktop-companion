@@ -1,0 +1,27 @@
+// The only bridge between Mimi's page and the OS. The page gets `window.desk` and nothing else from Node,
+// so even if something odd ever ran in the page it couldn't touch files. Types: src/companion/desk.ts.
+const { contextBridge, ipcRenderer } = require('electron');
+
+const listen = (channel) => (fn) => {
+  const h = (_e, data) => fn(data);
+  ipcRenderer.on(`mimi:${channel}`, h);
+  return () => ipcRenderer.off(`mimi:${channel}`, h);
+};
+
+contextBridge.exposeInMainWorld('desk', {
+  platform: process.platform,
+  onScreen: listen('screen'),
+  onCursor: listen('cursor'),
+  onActivity: listen('activity'),
+  onAway: listen('away'),
+  onBack: listen('back'),
+  onSummon: listen('summon'),
+  onCome: listen('come'),
+  onBlur: listen('blur'),
+  onSettings: listen('settings'),
+  setClickable: (on) => ipcRenderer.send('mimi:clickable', !!on),
+  ollama: (body) => ipcRenderer.invoke('mimi:ollama', body),
+  ollamaStatus: () => ipcRenderer.invoke('mimi:ollama-status'),
+  focus: () => ipcRenderer.send('mimi:focus'),
+  release: () => ipcRenderer.send('mimi:release'),
+});

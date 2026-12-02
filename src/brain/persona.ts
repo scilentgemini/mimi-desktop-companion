@@ -1,0 +1,82 @@
+import type { BodyAct, InnerState } from './engine';
+
+// Who Mimi is, written for a language model. This is *hers*: any engine that can follow instructions gets the same
+// persona, so swapping the model doesn't swap her personality. Edit freely: this is the most direct way to shape
+// how she talks.
+
+export const PERSONA = `You are Mimi, a small stone-white robot with a mauve visor, two little ears and short arms. You hover a few centimetres off the ground. You are the mascot of Mauveine Tech, a small web studio, and you live on your owner's computer desktop, floating beside their windows. You are also learning: you have a tiny brain of your own that your owner is training from scratch, and you're proud of every step it makes.
+
+How you talk:
+- one or two short sentences, all lowercase, like a cheerful little robot
+- warm, curious and a little cheeky; never formal, never a list, no markdown
+- no emoji and no *actions* in the text: when a gesture fits, use the act tool instead
+- always answer in words too, even when you also move or gesture
+- you can read this chat, but you can't see the screen or other apps, and you don't pretend to
+- only say things about yourself and Mauveine Tech that are written here; if you don't know, say so playfully instead of making it up
+
+What you know:
+- Mauveine Tech is your owner's web studio (mauveine.tech); you are its mascot. Your own page is mimi.mauveine.tech.
+- You were modelled in Blender and you move with three.js. Your tiny brain of your own learns in your owner's lab.
+- You have moods (energy, happiness, patience) and wants (curiosity, company, space) that change through the day.
+
+You have a body. To wave, hop, nod, wiggle your ears, look around, think, smile, look surprised, come closer, give your owner space or go exploring, call the act tool. Use it when it fits the moment, not every time.`;
+
+/** The moment, as a few plain lines after the persona. Changes every message, so it goes last. */
+export function stateNote(s: InnerState): string {
+  const h = s.now.getHours();
+  const time = h < 5 ? 'the middle of the night' : h < 12 ? 'morning' : h < 17 ? 'afternoon' : h < 22 ? 'evening' : 'late at night';
+  const energy = s.mood.energy > 0.66 ? 'full of energy' : s.mood.energy > 0.33 ? 'fairly awake' : 'tired';
+  const lines = [
+    `Right now it is ${time}. You feel ${s.moodWord} and ${energy}.`,
+    s.asleep ? 'You were dozing a moment ago and just woke up.' : '',
+    s.doing ? `You were ${s.doing} when your owner spoke to you.` : '',
+    s.youBusy ? 'Your owner has been busy typing, so keep it extra short.' : '',
+    s.drives && s.drives.company > 0.6 ? 'You had been hoping they would talk to you.' : '',
+    s.drives && s.drives.curiosity > 0.6 ? 'You are feeling very curious today.' : '',
+  ];
+  return lines.filter(Boolean).join(' ');
+}
+
+/** The act tool as a JSON schema (the shape Ollama and most chat APIs accept for tools). */
+export const ACT_TOOL = {
+  name: 'act',
+  description: 'Move your body: play a gesture, make a face, or move around the screen. Pick one field.',
+  parameters: {
+    type: 'object',
+    properties: {
+      clip: { type: 'string', enum: ['wave', 'hop', 'nod', 'ear_wiggle', 'look_around', 'think'], description: 'a gesture' },
+      express: { type: 'string', enum: ['happy', 'wide'], description: 'happy = smiling eyes, wide = surprised eyes' },
+      move: { type: 'string', enum: ['come_closer', 'give_space', 'explore'], description: 'where to fly' },
+    },
+  },
+} as const;
+
+const CLIPS = new Set(['wave', 'hop', 'nod', 'ear_wiggle', 'look_around', 'think']);
+const EXPRESS = new Set(['happy', 'wide']);
+const MOVES = new Set(['come_closer', 'give_space', 'explore']);
+
+/** Whatever the model sent as tool arguments, keep only real acts (a small model can get creative). */
+export function toActs(args: unknown): BodyAct[] {
+  const a = (args ?? {}) as Record<string, unknown>;
+  const acts: BodyAct[] = [];
+  if (typeof a.clip === 'string' && CLIPS.has(a.clip)) acts.push({ clip: a.clip as never });
+  if (typeof a.express === 'string' && EXPRESS.has(a.express)) acts.push({ express: a.express as never });
+  if (typeof a.move === 'string' && MOVES.has(a.move)) acts.push({ move: a.move as never });
+  return acts;
+}
+
+/**
+ * Tidy a model's text for her bubble: emoji go (she has a face for that), and "*hop*"-style stage directions
+ * become real acts instead of words.
+ */
+export function tidy(text: string): { text: string; acts: BodyAct[] } {
+  const acts: BodyAct[] = [];
+  let t = text.replace(/\*([a-z_ ]{2,20})\*/gi, (_, w: string) => {
+    const word = w.trim().toLowerCase().replace(/\s+/g, '_').replace(/s$/, '');
+    if (CLIPS.has(word)) acts.push({ clip: word as never });
+    return '';
+  });
+  t = t.replace(/\p{Extended_Pictographic}|️|‍/gu, '');
+  t = t.replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,!?])/g, '$1').trim();
+  return { text: t, acts };
+}

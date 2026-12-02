@@ -1,0 +1,28 @@
+// Her settings, chosen from the menu-bar (tray) menu. The main process (electron/main.js) stores only the choice
+// names in settings.json and sends them here whenever they change; what each choice *means* lives here, next to
+// the code that uses it. To add a choice: add it to the menu in main.js and give it a value below.
+
+export type Settings = {
+  brain: 'local' | 'tiny'; // who answers when you talk to her (src/brain/engines.ts)
+  localModel: string; // the Ollama model for 'local'
+  size: 'small' | 'medium' | 'large';
+  speed: 'calm' | 'normal' | 'zippy';
+  personality: 'steady' | 'balanced' | 'impulsive';
+  replies: 'careful' | 'normal' | 'playful';
+  stayPut: boolean;
+  showThoughts: boolean;
+};
+
+export const DEFAULT_SETTINGS: Settings = {
+  brain: 'local', localModel: 'bonsai-2:4b',
+  size: 'medium', speed: 'normal', personality: 'balanced', replies: 'normal', stayPut: false, showThoughts: false,
+};
+
+/** Her canvas on screen, px. */
+export const SIZE_PX: Record<Settings['size'], number> = { small: 140, medium: 190, large: 250 };
+/** Multiplies every flight she makes (her own trips and when you call her), not throws. */
+export const SPEED: Record<Settings['speed'], number> = { calm: 0.6, normal: 1, zippy: 1.6 };
+/** Softmax temperature for her choices (src/brain/drives.ts): how often she does the less obvious thing. */
+export const IMPULSE: Record<Settings['personality'], number> = { steady: 0.06, balanced: 0.12, impulsive: 0.24 };
+/** Temperature for her chat-brain's replies: careful sticks to what she knows best, playful takes chances. */
+export const REPLY_TEMP: Record<Settings['replies'], number> = { careful: 0.3, normal: 0.5, playful: 0.8 };

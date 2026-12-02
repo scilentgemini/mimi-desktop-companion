@@ -1,0 +1,8 @@
+# Same line endings on Windows and macOS (keeps the corpus and diffs identical across machines).
+* text=auto eol=lf
+*.glb binary
+*.png binary
+*.webp binary
+*.jpg binary
+# Mimi's saved brain: one long line of base64 numbers. Track it, but don't print it as a diff.
+public/brain/*.json -diff

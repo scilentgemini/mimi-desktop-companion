@@ -1,0 +1,134 @@
+# Mimi Desktop
+
+**Mimi** is a small stone-white robot with a mauve visor, and the mascot of [Mauveine Tech](https://mauveine.tech).
+This app lets her live on your desktop: she hovers beside your windows, has moods and wants of her own, and you can
+chat with her.
+
+- 👀 **She notices you.** Her eyes follow your cursor anywhere on the screen. She greets you in the morning,
+  welcomes you back after a break, and gently mentions it when it's getting late.
+- 🎈 **She has a life of her own.** Curiosity sends her exploring, wanting company brings her over to see what
+  you're doing, and when you're typing hard she politely moves out of your way. Nobody scripts these choices:
+  she weighs what she wants and picks, sometimes surprisingly.
+- 💤 **She gets tired.** Leave your computer and she drifts to a corner for a nap, then wakes up when you're back.
+- 💬 **She talks.** Click her or press a shortcut and type. She answers with a small language model running
+  **on your own computer**, and waves, hops or flies over when it fits.
+- 🫳 **Pick her up.** Drag her anywhere, or throw her and watch her glide, bump off the screen edge and catch
+  herself.
+
+> Early version: developed and tested on macOS (Apple silicon). Windows should work but is less tested.
+
+## Requirements
+- **macOS** or **Windows 10/11**
+- **[Node.js](https://nodejs.org) 20 or newer**
+- Optional, for her smart brain: **[Ollama](https://ollama.com)** and about 2 GB of disk space
+
+## Get started
+```bash
+git clone <this repository's URL>
+cd mimi-desktop
+npm install
+npm run dev
+```
+The first start downloads Electron (~100 MB), so give it a minute. Mimi appears near the bottom-right corner of your
+screen, and her icon (a little robot head) appears in the **menu bar** on a Mac or the **system tray** on Windows.
+
+### Give her a smart brain (recommended)
+Mimi talks with a small open language model (`bonsai-2:4b`, 1.6 GB) through Ollama. It runs entirely on your
+computer: free, private and offline.
+
+**macOS**
+```bash
+brew install ollama
+brew services start ollama
+ollama pull bonsai-2:4b
+```
+(No Homebrew? Download the app from [ollama.com](https://ollama.com/download) instead.)
+
+**Windows**: install Ollama from [ollama.com/download](https://ollama.com/download) (it starts by itself), then:
+```bash
+ollama pull bonsai-2:4b
+```
+
+Without Ollama, Mimi still chats with **her own little brain**: a tiny network trained from scratch just for her.
+It's charming, but much less clever.
+
+## Using Mimi
+| Do this | And Mimi… |
+|---|---|
+| Move your cursor | follows it with her eyes and head |
+| Hover over her | wiggles her ears (if she's in the mood) |
+| Click her | opens her chat bubble |
+| `Cmd+Shift+Space` (Mac) / `Ctrl+Shift+Space` (Windows) | flies over and listens, from anywhere |
+| Type and press Enter | answers, and sometimes waves, hops or comes closer |
+| `Esc`, or click elsewhere with nothing typed | closes the chat |
+| Drag her | carries her; let go mid-swing to throw her |
+| Leave your computer | dozes off in her corner, and wakes up when you're back |
+
+Her moods change through the day: livelier in the morning, sleepier late at night, a bit grumpy if you keep poking
+her. Clicks elsewhere on the screen go straight through to your other apps; only Mimi and her bubble catch the mouse.
+
+## Settings
+Click her icon in the menu bar / tray:
+
+| Setting | Choices |
+|---|---|
+| **Brain** | Local model (Ollama) · Her own little brain |
+| **Size** | Small · Medium · Large |
+| **Speed** | Calm · Normal · Zippy |
+| **Personality** | Predictable · Balanced · Impulsive |
+| **Replies** | Careful · Normal · Playful |
+| **Summon shortcut** | a few options, or none |
+| **Stay put** | she only moves when you move her |
+| **Show her thoughts** | a small card with what she wants, what she's doing, and why |
+
+Also there: **Talk to Mimi**, **Call her over**, and **Goodbye, Mimi** (quit). Your choices are saved and kept
+between restarts.
+
+## Privacy
+Mimi runs entirely on your computer and sends nothing anywhere.
+
+- **What she senses:** where your cursor is, how long since you last used your computer, whether the screen is
+  locked, and a rough *"busy typing"* signal. That signal only means "there was input while the cursor stood
+  still": she never learns **which** keys you press, and nothing you type outside her chat bubble reaches her.
+- **What she can't do:** see your screen, read other apps or windows, or access your files.
+- **Her chat** goes only to the language model on your own machine (Ollama, at `localhost`), or to her own little
+  brain.
+- **What she remembers** (her mood, her wants, where she was, your settings) stays in the app's data folder:
+  `~/Library/Application Support/Mimi` on a Mac, `%APPDATA%\Mimi` on Windows. Delete it to give her a fresh start.
+
+## Troubleshooting
+- **Her bubble says "her own little brain (local model not running)".** Ollama isn't running, or the model isn't
+  downloaded. Start Ollama (`brew services start ollama` on a Mac, or open the Ollama app) and run
+  `ollama pull bonsai-2:4b`.
+- **The shortcut does nothing.** Another app may already use it. Pick a different one under
+  Tray → Summon shortcut; the menu tells you when one is taken.
+- **She's in the way.** Drag her somewhere else, turn on **Stay put**, or make her **Small**.
+- **The first reply is slow.** The model loads into memory on the first message (a few seconds), then replies take
+  about a second or two.
+
+## Build a standalone version
+```bash
+npm run build
+npm start
+```
+This runs the built app without the development server. (Installable `.app` / `.exe` packages aren't set up yet.)
+
+## For maintainers
+- **How it works:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers the design, the code layout and her
+  "brain" (moods, drives, persona, engines).
+- **Updating her trained brain:** Mimi learns in her lab, a separate project. After training there, copy her
+  new brain in with:
+  ```bash
+  npm run brain:import -- <path to the lab's public/brain/mimi-chat.json>
+  ```
+  If the lab changed her chat-brain's size or recipe, also copy the lab's `src/lab02/transformer.ts`,
+  `chatTrainer.ts` and `chats.ts` into `src/chat-brain/` (the import refuses a brain of a different shape).
+- **Inspecting her while she runs:** `npm run dev -- --remote-debugging-port=9229`, then open
+  `chrome://inspect` in Chrome.
+
+## License
+The **code** is MIT-licensed: see [LICENSE](LICENSE).
+
+**Mimi herself is not**: her name, look and personality, her 3D model, her chats and trained brain, and the
+Mauveine Tech brand are reserved. You can run Mimi Desktop, fork it, and share non-commercial, clearly unofficial
+forks, but not reuse her elsewhere. Details in [ASSETS-LICENSE.md](ASSETS-LICENSE.md).
