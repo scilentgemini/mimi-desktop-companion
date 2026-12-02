@@ -177,22 +177,34 @@ function watchActivity() {
 // What she remembers about you (src/brain/memory.ts) lives in memory.json next to settings.json: plain JSON you can
 // open from the tray, and wipe with "Forget everything". The page owns the contents; this only reads and writes.
 const memoryFile = () => join(app.getPath('userData'), 'memory.json');
+/**
+ * Is this what memory.json should hold? An object with version 1 and, where present, the right kinds of fields.
+ * Valid JSON isn't enough: a hand edit that drops "version": 1 (or a file holding just 42) would otherwise load
+ * as "empty", and her next save would overwrite everything that was in it.
+ */
+function looksLikeMemory(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d) || d.version !== 1) return false;
+  if (d.name !== undefined && typeof d.name !== 'string') return false;
+  return ['facts', 'notes', 'todos', 'reminders'].every((k) => d[k] === undefined || Array.isArray(d[k]));
+}
 ipcMain.handle('mimi:memory-load', () => {
   if (!existsSync(memoryFile())) return null; // nothing remembered yet
   try {
-    return JSON.parse(readFileSync(memoryFile(), 'utf8'));
+    const data = JSON.parse(readFileSync(memoryFile(), 'utf8'));
+    if (looksLikeMemory(data)) return data;
   } catch {
-    // Unreadable (damaged, or a hand edit with a typo). She starts fresh, but the file is moved aside first:
-    // otherwise her first save would overwrite it and whatever it held would be gone for good.
-    let kept = join(app.getPath('userData'), 'memory.broken.json');
-    if (existsSync(kept)) kept = join(app.getPath('userData'), `memory.broken-${Date.now()}.json`); // never overwrite an earlier one
-    try {
-      renameSync(memoryFile(), kept);
-    } catch {
-      return { broken: true, keptAs: null }; // couldn't move it: the page must not save over it either
-    }
-    return { broken: true, keptAs: kept.split(/[\\/]/).pop() };
+    // unreadable: damaged, or a hand edit with a typo
   }
+  // Unreadable or the wrong shape. She starts fresh, but the file is moved aside first: otherwise her first save
+  // would overwrite it and whatever it held would be gone for good.
+  let kept = join(app.getPath('userData'), 'memory.broken.json');
+  if (existsSync(kept)) kept = join(app.getPath('userData'), `memory.broken-${Date.now()}.json`); // never overwrite an earlier one
+  try {
+    renameSync(memoryFile(), kept);
+  } catch {
+    return { broken: true, keptAs: null }; // couldn't move it: the page must not save over it either
+  }
+  return { broken: true, keptAs: kept.split(/[\\/]/).pop() };
 });
 ipcMain.on('mimi:memory-save', (_e, data) => {
   if (!data || data.version !== 1) return;

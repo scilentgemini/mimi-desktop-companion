@@ -109,11 +109,14 @@ export function Companion() {
   const memory = useMemo(() => new Memory(null), []);
   // Her memory file loads asynchronously. Until it has, nothing is written: saving her near-empty starting copy
   // would overwrite everything she remembers. A save asked for early happens right after the load (merged).
-  const memoryState = useRef({ loaded: false, saveWaiting: false, wiped: false });
+  // `loaded`: she can use her memory (reminders, conversation starters). `canSave`: she may write it. They differ
+  // when her file was damaged and couldn't be moved aside: she works from memory but never overwrites that file.
+  const memoryState = useRef({ loaded: false, canSave: true, saveWaiting: false, wiped: false });
   const memoryReady = useRef<Promise<void> | null>(null);
   const saveMemory = () => {
-    if (!memoryState.current.loaded) { memoryState.current.saveWaiting = true; return; }
-    desk.memorySave(memory.data);
+    const st = memoryState.current;
+    if (!st.loaded) { st.saveWaiting = true; return; }
+    if (st.canSave) desk.memorySave(memory.data);
   };
   const herLine = useRef(''); // a line she said by herself, so clicking her bubble can answer it
   // Her engines (src/brain/engines.ts): a local model through Ollama, and her own tiny chat-brain as the fallback.
@@ -596,14 +599,18 @@ export function Companion() {
     memoryReady.current = desk.memoryLoad().then(
       (saved) => {
         const st = memoryState.current;
-        if (saved && 'broken' in saved) {
-          // Her memory file was unreadable. If it was moved aside she starts fresh (and says so); if it couldn't
-          // be moved, she doesn't save at all this session, so the damaged file is never overwritten.
-          if (!saved.keptAs) return;
-          act.current.say(`…my memory file was damaged, so i'm starting fresh. i kept the old one as ${saved.keptAs}.`, { sticky: true });
+        if (saved && typeof saved === 'object' && 'broken' in saved) {
+          // Her memory file was unreadable or the wrong shape. Moved aside: she starts fresh and says so. Couldn't
+          // be moved: she still works from memory this session (reminders fire), but never saves over that file.
+          if (saved.keptAs) {
+            act.current.say(`…my memory file was damaged, so i'm starting fresh. i kept the old one as ${saved.keptAs}.`, { sticky: true });
+          } else {
+            st.canSave = false;
+            act.current.say("…i can't read my memory file and couldn't move it aside, so i won't save anything this time: what you tell me now lasts until i'm closed.", { sticky: true });
+          }
         } else if (saved && !st.wiped) memory.mergeLoaded(saved); // "forget everything" during the load wins
         st.loaded = true;
-        if (st.saveWaiting) desk.memorySave(memory.data);
+        if (st.saveWaiting && st.canSave) desk.memorySave(memory.data);
       },
       () => { memoryState.current.loaded = true; }, // unreadable: start fresh, and saving is safe again
     );
