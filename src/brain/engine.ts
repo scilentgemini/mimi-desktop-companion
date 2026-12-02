@@ -28,7 +28,7 @@ export type BodyAct =
   | { express: 'happy' | 'wide' }
   | { move: 'come_closer' | 'give_space' | 'explore' };
 
-export type Reply = { text: string; acts: BodyAct[]; engine: string };
+export type Reply = { text: string; acts: BodyAct[]; engine: string; streamed?: boolean }; // streamed: already shown as it arrived
 
 export type ReplyRequest = {
   history: Turn[];

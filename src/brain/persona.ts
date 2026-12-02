@@ -98,6 +98,19 @@ export function tidy(text: string): { text: string; acts: BodyAct[] } {
 }
 
 /**
+ * Her words while a reply is still arriving (streamed): finished "*hop*" directions and emoji hidden, a half-written
+ * "*ho" held back, and nothing shown past her first MAX_SENTENCES finished sentences, so the bubble never shows
+ * words that tidy() will take away at the end.
+ */
+export function tidyLive(soFar: string): string {
+  let t = soFar.replace(/\*[a-z_ ]{2,20}\*/gi, '').replace(/\*[^*]*$/, '');
+  t = t.replace(/\p{Extended_Pictographic}|️|‍/gu, '').replace(/\s+/g, ' ').replace(/\s+([.,!?])/g, '$1').trimStart();
+  const ends = [...t.matchAll(/[.!?]+(?=\s)/g)];
+  if (ends.length >= MAX_SENTENCES) t = t.slice(0, ends[MAX_SENTENCES - 1].index! + ends[MAX_SENTENCES - 1][0].length);
+  return t.slice(0, MAX_CHARS);
+}
+
+/**
  * Her first MAX_SENTENCES sentences. A sentence ends at . ! or ? followed by a space (a run like "?!" or
  * "..." counts as one ending). If the model was cut off mid-sentence, that unfinished piece is dropped when there's a
  * complete sentence before it. If two don't fit in MAX_CHARS she keeps one; only one endless sentence is cut at a

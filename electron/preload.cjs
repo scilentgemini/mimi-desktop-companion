@@ -36,6 +36,13 @@ contextBridge.exposeInMainWorld('desk', {
   micAccess: () => ipcRenderer.invoke('mimi:mic-access'),
   cloudTranscribe: (wavBase64) => ipcRenderer.invoke('mimi:cf-transcribe', wavBase64),
   cloudChat: (input) => ipcRenderer.invoke('mimi:cf-chat', input),
+  // Streamed: `onText` gets the reply so far as each piece arrives; resolves with the whole reply.
+  cloudChatStream: (input, onText) => {
+    const id = Math.random().toString(36).slice(2);
+    const listener = (_e, m) => { if (m.id === id) onText(m.text); };
+    ipcRenderer.on('mimi:cf-chunk', listener);
+    return ipcRenderer.invoke('mimi:cf-chat-stream', { id, input }).finally(() => ipcRenderer.removeListener('mimi:cf-chunk', listener));
+  },
   onVoiceProgress: listen('voice-progress'),
   onListenOnce: listen('listen-once'),
   onHidden: listen('hidden'),

@@ -576,6 +576,50 @@ ipcMain.handle('mimi:cf-chat', async (_e, input) => {
   if (!input || !Array.isArray(input.messages) || JSON.stringify(input).length > 200_000) throw new Error('not a chat request');
   return cfRun(key, CF_BRAIN, input);
 });
+// The same, streamed: Cloudflare sends the reply as server-sent events ("data: {...}" lines) while the model writes,
+// and each piece goes to the page at once (`cf-chunk`), so her first words show in about a second instead of after
+// the whole reply. Resolves with the full text. Workers AI sends `response` pieces; OpenAI-style `choices[].delta`
+// is read too, in case a model answers in that shape.
+ipcMain.handle('mimi:cf-chat-stream', async (e, { id, input } = {}) => {
+  const key = cfRead();
+  if (!key) throw new Error('no Cloudflare key saved');
+  if (!input || !Array.isArray(input.messages) || JSON.stringify(input).length > 200_000) throw new Error('not a chat request');
+  const res = await net.fetch(`https://api.cloudflare.com/client/v4/accounts/${key.accountId}/ai/run/${CF_BRAIN}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...input, stream: true }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok || !res.body) {
+    const body = await res.json().catch(() => ({}));
+    const why = body.errors?.[0]?.message ?? `HTTP ${res.status}`;
+    throw new Error(res.status === 401 || res.status === 403 ? `the token was refused (${why}): it needs Workers AI permission` : why);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '', text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop(); // the last line may be cut in half: keep it for the next piece
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+      let piece = '';
+      try {
+        const o = JSON.parse(data);
+        piece = typeof o.response === 'string' ? o.response : (o.choices?.[0]?.delta?.content ?? '');
+      } catch { continue; }
+      if (!piece) continue;
+      text += piece;
+      if (!e.sender.isDestroyed()) e.sender.send('mimi:cf-chunk', { id, text });
+    }
+  }
+  return text;
+});
 ipcMain.handle('mimi:cf-transcribe', async (_e, wavBase64) => {
   const key = cfRead();
   if (!key) throw new Error('no Cloudflare key saved');

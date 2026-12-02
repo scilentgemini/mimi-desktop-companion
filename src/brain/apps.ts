@@ -43,7 +43,8 @@ export function appNote(app: CurrentApp | null, now = Date.now()): string {
   const min = Math.round((now - app.since) / 60_000);
   const how = min < 2 ? 'just now' : `for about ${min} minutes now`;
   const quiet = isQuietApp(app.kind) ? ' Keep it very short and low-key.' : '';
-  return `Your friend is ${doingIn(app)} right now, ${how}.${quiet}`;
+  // "only if it fits": the bigger Cloudflare model named the app in nearly every reply ("…chat with you in brave").
+  return `Your friend is ${doingIn(app)} right now, ${how}. Mention it only when it fits the conversation, not in every reply.${quiet}`;
 }
 
 const doingIn = (app: CurrentApp) => (app.kind === 'other' ? `using ${app.name}` : `${DOING[app.kind]} in ${app.name}`);

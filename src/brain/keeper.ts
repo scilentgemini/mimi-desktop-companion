@@ -51,6 +51,26 @@ export function looksLikeKeeping(message: string): boolean {
   return /\b(remind me|reminder|remember (that|this|to)|note (that|this|down)|write (this|that|it) down|add .+ to (my )?(list|to-?dos?)|to-?do list|my name is|call me|forget (that|about))\b|\bnote:/i.test(message);
 }
 
+/**
+ * Must the keep step finish before she answers? Yes when the message could ask for something she confirms: a
+ * reminder, note, to-do (or one done), forgetting, your name, or one of her actions (open, search, music, volume,
+ * battery). Then her reply has to know what was really saved or done. Anything else is plain chat: the reply starts
+ * at once and facts ("my cat is called pixel") are kept quietly alongside (~1.3 s sooner on Cloudflare).
+ * When unsure it says yes: a slower honest answer beats a fast wrong "i'll remember that".
+ */
+export function mustKeepFirst(message: string): boolean {
+  const m = message.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9 -]/g, ' ').replace(/\s+/g, ' ').trim();
+  return looksLikeKeeping(message)
+    || /\b(remind|reminder|remember|note|notes|todo|to do|to-do|list|forget|done|finished|did|completed|sent|submitted|name|im called|i am called)\b/.test(m)
+    || /^(hi |hey |hello )?(mimi )?(im|i am) [a-z]+$/.test(m) // "hi, i'm sam"
+    || /\b(open|launch|start|go to|take me|visit|search|look ?up|google|play|pause|resume|stop|skip|next|previous|song|music|track|volume|louder|quieter|softer|mute|battery|charge|charging)\b/.test(m);
+}
+
+/** Only the quiet part of a form: facts (and a name, which memory.apply checks was really an introduction). */
+export function quietPart(x: Extracted): Extracted {
+  return { ...x, reminder: null, note: null, todo: null, done_todo: null, forget: null, action: null };
+}
+
 /** Make whatever came back safe to use: a model's JSON can miss fields or have the wrong types. */
 export function normalizeKept(raw: unknown): Extracted {
   const o = (raw ?? {}) as Record<string, unknown>;

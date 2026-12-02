@@ -2,7 +2,7 @@ import type { ChatTrainer } from '../chat-brain/chatTrainer';
 import type { Engine, OpenerRequest, Reply, ReplyRequest } from './engine';
 import { KEEP_SCHEMA, keepPrompt, normalizeKept } from './keeper';
 import type { Extracted } from './memory';
-import { ACT_TOOL, PERSONA, stateNote, tidy, toActs } from './persona';
+import { ACT_TOOL, PERSONA, stateNote, tidy, tidyLive, toActs } from './persona';
 
 // The engines Mimi can think with. Each one is small: the persona, state and act tool are shared (persona.ts).
 
@@ -110,15 +110,26 @@ export class CloudflareEngine implements Engine {
   readonly streams = false;
   readonly name = 'Cloudflare';
   private send: (input: object) => Promise<unknown>;
+  private stream?: (input: object, onText: (soFar: string) => void) => Promise<string>;
   private temperature: () => number;
 
-  constructor(send: (input: object) => Promise<unknown>, temperature: () => number = () => 0.7) {
+  /** `stream` (optional) shows her reply as it arrives; without it she answers all at once. */
+  constructor(send: (input: object) => Promise<unknown>, temperature: () => number = () => 0.7,
+    stream?: (input: object, onText: (soFar: string) => void) => Promise<string>) {
     this.send = send;
     this.temperature = temperature;
+    this.stream = stream;
   }
 
   async reply(req: ReplyRequest): Promise<Reply> {
-    return this.chat(replyMessages(req));
+    if (!this.stream) return this.chat(replyMessages(req));
+    // Streamed: her words appear while the model writes (~1 s to the first word instead of 3–9 s for the whole).
+    const full = await this.stream(this.body(replyMessages(req)), (soFar) => {
+      const live = tidyLive(soFar);
+      if (live && !req.signal?.aborted) req.onText?.(live);
+    });
+    const { text, acts } = tidy(full);
+    return { text: text || (acts.length ? '' : '…'), acts, engine: this.name, streamed: true };
   }
 
   async opener(req: OpenerRequest): Promise<Reply> {
@@ -150,15 +161,19 @@ export class CloudflareEngine implements Engine {
   private async chat(messages: Message[]): Promise<Reply> {
     // No act tool here: given one, this model answered with only a gesture and no words (3 of 4 tries). Instead
     // she writes a gesture as "*wave*", which tidy() turns into the real move and removes from her words.
-    const [system, ...rest] = messages;
-    const r = (await this.send({
-      messages: [{ ...system, content: inlineGestures(system.content) }, ...rest],
-      temperature: this.temperature(),
-      max_tokens: 120, // two short sentences (tidy() trims the rest); output tokens are the expensive part
-    })) as CloudflareResult;
+    const r = (await this.send(this.body(messages))) as CloudflareResult;
     const answer = answerText(r);
     const { text, acts } = tidy(typeof answer === 'string' ? answer : '');
     return { text: text || (acts.length ? '' : '…'), acts, engine: this.name };
+  }
+  /** A reply request: her persona with "*wave*"-style gestures, short answers. */
+  private body(messages: Message[]): object {
+    const [system, ...rest] = messages;
+    return {
+      messages: [{ ...system, content: inlineGestures(system.content) }, ...rest],
+      temperature: this.temperature(),
+      max_tokens: 120, // two short sentences (tidy() trims the rest); output tokens are the expensive part
+    };
   }
 }
 /** The persona, with its act-tool lines swapped for "*wave*"-style gestures (only her clips; tidy() knows them). */

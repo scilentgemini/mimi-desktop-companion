@@ -8,7 +8,7 @@ import { moodWord } from '../brain/behaviour';
 import type { BodyAct, Engine, Reply } from '../brain/engine';
 import { CloudflareEngine, OllamaEngine, TinyEngine } from '../brain/engines';
 import { Memory, type Kept } from '../brain/memory';
-import { looksLikeKeeping } from '../brain/keeper';
+import { looksLikeKeeping, mustKeepFirst, quietPart } from '../brain/keeper';
 import { askedFor, askLine, doingLine, permissionKey, quickCommand, siteUrl, type Action } from '../brain/actions';
 import { answerClock } from '../brain/moments';
 import { goodMoment, pickTopic } from '../brain/initiative';
@@ -226,7 +226,7 @@ export function Companion() {
     const temp = () => REPLY_TEMP[s.settings.replies];
     return {
       local: new OllamaEngine(() => s.settings.localModel, (body) => desk.ollama(body), () => temp() + 0.2),
-      cloudflare: new CloudflareEngine((input) => desk.cloudChat(input), () => temp() + 0.2),
+      cloudflare: new CloudflareEngine((input) => desk.cloudChat(input), () => temp() + 0.2, (input, onText) => desk.cloudChatStream(input, onText)),
       tiny: new TinyEngine(() => brain.ref.current, temp, () => tf.nextFrame()),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -448,7 +448,10 @@ export function Companion() {
     let keptItems: Kept[] = [];
     let action: Action | null = null;
     let couldKeep = !!picked.keep;
-    if (picked.keep) {
+    // Plain chat ("what should i cook?") doesn't wait for the keep step: it runs alongside her reply (below) and
+    // only keeps facts. Anything she might confirm or do waits for it first (keeper.ts mustKeepFirst).
+    const keepFirst = mustKeepFirst(message);
+    if (picked.keep && keepFirst) {
       try {
         const found = await picked.keep(message, memory.openTodos().map((t) => t.text), memory.data.facts.map((f) => f.text));
         if (found) {
@@ -485,7 +488,16 @@ export function Companion() {
     let reply: Reply;
     try {
       try {
-        reply = await picked.reply(req);
+        const replying = picked.reply(req); // asked first, so a local model (one request at a time) answers first
+        if (picked.keep && !keepFirst) {
+          picked.keep(message, memory.openTodos().map((t) => t.text), memory.data.facts.map((f) => f.text))
+            .then((found) => {
+              if (!found) return;
+              if (memory.apply(quietPart(found), new Date(), message).length) saveMemory();
+            })
+            .catch(() => {}); // can't be reached: her reply's own error says so; nothing was promised
+        }
+        reply = await replying;
       } catch (e) {
         if (picked === engines.tiny) throw new Error('no brain');
         reply = await engines.tiny.reply(req); // her model can't be reached: her own brain answers instead
@@ -504,7 +516,7 @@ export function Companion() {
         return;
       }
       speak(text);
-      if (reply.engine !== engines.tiny.name) {
+      if (reply.engine !== engines.tiny.name && !reply.streamed) {
         for (let i = 1; i <= text.length; i++) { // a model answers all at once: she types it out
           if (id !== talkRef.current) return;
           setSaid(text.slice(0, i));
