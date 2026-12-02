@@ -10,8 +10,9 @@ chat with her.
   you're doing, and when you're typing hard she politely moves out of your way. Nobody scripts these choices:
   she weighs what she wants and picks, sometimes surprisingly.
 - 💤 **She gets tired.** Leave your computer and she drifts to a corner for a nap, then wakes up when you're back.
-- 💬 **She talks.** Click her or press a shortcut and type. She answers with a small language model running
-  **on your own computer**, and waves, hops or flies over when it fits.
+- 💬 **She talks.** Click her or press a shortcut and type. She answers with a language model, either running
+  **on your own computer** (free, private, offline) or on **Cloudflare** with your own account (no download, works on
+  any computer), and waves, hops or flies over when it fits.
 - 🧠 **She remembers you.** Your name, things you tell her ("i have a big deadline friday"), and later she asks how
   it went. Now and then, when you're around but not busy, she starts a little conversation herself.
 - 🖥️ **She can notice what you're up to** (optional). Turn it on and she knows which app you're in, just its name:
@@ -79,11 +80,27 @@ ollama pull bonsai-2:4b
 ollama pull bonsai-2:4b
 ```
 
-**Or use Cloudflare instead** (no download, nothing heavy running on your computer): pick *Tray → Brain →
-Cloudflare* and paste your Account ID and a Workers AI API token into the window that opens (see
-[Privacy](#privacy) for what is sent). She then thinks with `llama-3.3-70b-instruct-fp8-fast` on Cloudflare
-Workers AI, a much bigger model than the local one, billed to your Cloudflare account: roughly $0.001–0.002 per
-message at the time of writing.
+### Or use Cloudflare instead
+No download and nothing heavy running on your computer, so it suits older or lighter machines. She then thinks with
+`llama-3.3-70b-instruct-fp8-fast` on [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/), a much
+bigger model than the local one, with replies appearing word by word in about a second. It uses **your own**
+Cloudflare account and is billed there: roughly $0.001–0.002 per message at the time of writing (Cloudflare also
+includes a free daily allowance). Your chats and what she remembers about you are sent with each message: see
+[Privacy](#privacy).
+
+1. **Create a free Cloudflare account** at [dash.cloudflare.com](https://dash.cloudflare.com) if you don't have one.
+2. **Find your Account ID:** in the dashboard, open **Workers AI** (under *AI* in the sidebar). The Account ID is
+   the 32-character code in the page's address (`dash.cloudflare.com/<account id>/…`), and is also shown on the
+   account's overview page.
+3. **Create an API token:** on the Workers AI page click **Use REST API → Create a Workers AI API Token**. The form
+   is already filled in (Workers AI: Read and Edit, your account), so just click **Create API Token** and **copy**
+   the token. Cloudflare shows it only once.
+4. **Give it to Mimi:** tray → **Brain → Cloudflare**. A small window opens: paste the Account ID and the token and
+   click **Check & save**. She checks the key with one tiny real call, then switches to Cloudflare.
+
+The token is stored **encrypted** on your computer (with your system's keychain), used only by the app itself and
+never by her page, and never leaves your computer except to Cloudflare. *Tray → Brain → Cloudflare key… → Remove
+key* deletes it and switches her back to the local model. The same key also works for *Hearing → Cloudflare*.
 
 Without either, Mimi still chats with **her own little brain**: a tiny network trained from scratch just for her.
 It's charming, but much less clever.
