@@ -225,7 +225,13 @@ async function forgetEverything() {
     detail: 'Your name, everything you told her, your notes, to-dos and reminders will be deleted from this computer. This can\'t be undone.',
   });
   if (response !== 0) return;
-  rmSync(memoryFile(), { force: true });
+  try {
+    rmSync(memoryFile(), { force: true });
+  } catch (e) {
+    // e.g. the file is locked: nothing was wiped, so the page isn't told to forget (and keeps not saving over it)
+    dialog.showMessageBox({ type: 'error', message: "Mimi's memory file couldn't be deleted.", detail: String(e?.message ?? e) });
+    return;
+  }
   send('memory-wiped');
 }
 function openMemoryFile() {

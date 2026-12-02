@@ -34,7 +34,7 @@ const empty = (): MemoryData => ({ version: 1, facts: [], notes: [], todos: [], 
 export class Memory {
   data: MemoryData;
   constructor(saved?: MemoryData | null) {
-    this.data = saved?.version === 1 ? { ...empty(), ...saved } : empty();
+    this.data = saved?.version === 1 ? clean(saved) : empty();
   }
 
   /** Keep what keeper.ts found in `message`. Returns what changed, for her reply. */
@@ -147,6 +147,32 @@ function introduces(message: string, name: string): boolean {
     if (m.slice(hit.index + hit[0].length).startsWith(n)) return true;
   }
   return false;
+}
+
+/**
+ * Keep only entries that make sense. memory.json can be opened and edited from the tray, so one slip
+ * ("facts": [42], a fact without its text, a reminder whose time isn't a number) must not put "undefined" into her
+ * prompt or make a reminder misfire: invalid entries are dropped, missing ids and dates are filled in.
+ */
+function clean(d: MemoryData): MemoryData {
+  const obj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+  const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter(obj) : []);
+  const base = (e: Record<string, unknown>) => ({ id: text(e.id) ?? id(), at: num(e.at, 0) });
+  const when = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  return {
+    version: 1,
+    name: text(d.name) ?? undefined,
+    facts: list(d.facts).filter((e) => text(e.text)).map((e) => ({
+      ...base(e), text: text(e.text)!, when: text(e.when) ?? undefined, followUp: when(e.followUp), followedUp: e.followedUp === true || undefined,
+    })),
+    notes: list(d.notes).filter((e) => text(e.text)).map((e) => ({ ...base(e), text: text(e.text)! })),
+    todos: list(d.todos).filter((e) => text(e.text)).map((e) => ({ ...base(e), text: text(e.text)!, done: when(e.done) })),
+    reminders: list(d.reminders).filter((e) => text(e.what) && when(e.due) !== undefined).map((e) => ({
+      ...base(e), what: text(e.what)!, due: e.due as number, done: when(e.done),
+    })),
+  };
 }
 
 // Loose text matching for "done" and "forget": the person rarely repeats a to-do word for word.

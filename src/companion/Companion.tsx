@@ -587,6 +587,7 @@ export function Companion() {
       }),
       desk.onMemoryWiped(() => {
         memoryState.current.wiped = true;
+        memoryState.current.canSave = true; // the damaged file she couldn't move is gone now: saving is safe again
         memory.forgetEverything();
         act.current.forgetChat(); // the conversation so far goes too, or she could still bring something up
         act.current.say("…huh. it's like we just met. hi! i'm mimi.");
