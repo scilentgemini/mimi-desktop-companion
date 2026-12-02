@@ -35,6 +35,14 @@ export function keepPrompt(openTodos: string[], knownFacts: string[]): string {
 Everything else null or empty.`;
 }
 
+/**
+ * Does this message ask her to keep something? Only used when nothing *could* be kept (her tiny brain can't fill
+ * the form, or the local model isn't running), so she can say so instead of silently saving nothing.
+ */
+export function looksLikeKeeping(message: string): boolean {
+  return /\b(remind me|reminder|remember|note (that|this|down)|write (this|that|it) down|add .+ to (my )?(list|to-?dos?)|to-?do list|my name is|call me|forget (that|about))\b|\bnote:/i.test(message);
+}
+
 /** Make whatever came back safe to use: a model's JSON can miss fields or have the wrong types. */
 export function normalizeKept(raw: unknown): Extracted {
   const o = (raw ?? {}) as Record<string, unknown>;

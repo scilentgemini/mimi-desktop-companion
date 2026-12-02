@@ -8,6 +8,7 @@ import { moodWord } from '../brain/behaviour';
 import type { BodyAct, Engine, Reply } from '../brain/engine';
 import { OllamaEngine, TinyEngine } from '../brain/engines';
 import { Memory, type Kept } from '../brain/memory';
+import { looksLikeKeeping } from '../brain/keeper';
 import { goodMoment, pickTopic } from '../brain/initiative';
 import { answerWhatImDoing, appNote, asksWhatImDoing, isQuietApp, kindOf, type CurrentApp } from '../brain/apps';
 import type { Turn } from '../brain/engine';
@@ -106,7 +107,14 @@ export function Companion() {
   const [brainNote, setBrainNote] = useState(''); // which brain answered, when it's not the one you picked
   // What she remembers about you (src/brain/memory.ts), loaded from memory.json; saved after every change.
   const memory = useMemo(() => new Memory(null), []);
-  const saveMemory = () => desk.memorySave(memory.data);
+  // Her memory file loads asynchronously. Until it has, nothing is written: saving her near-empty starting copy
+  // would overwrite everything she remembers. A save asked for early happens right after the load (merged).
+  const memoryState = useRef({ loaded: false, saveWaiting: false, wiped: false });
+  const memoryReady = useRef<Promise<void> | null>(null);
+  const saveMemory = () => {
+    if (!memoryState.current.loaded) { memoryState.current.saveWaiting = true; return; }
+    desk.memorySave(memory.data);
+  };
   const herLine = useRef(''); // a line she said by herself, so clicking her bubble can answer it
   // Her engines (src/brain/engines.ts): a local model through Ollama, and her own tiny chat-brain as the fallback.
   const engines = useMemo(() => {
@@ -214,9 +222,11 @@ export function Companion() {
       return;
     }
     const picked: Engine = s.settings.brain === 'local' ? engines.local : engines.tiny;
+    await memoryReady.current; // her memory must be loaded before she keeps (or reads) anything
     // 1. Anything worth keeping? (name, facts, reminder, note, to-do…) Done before she answers, so her reply only
     //    confirms what was really saved. Engines that can't (her tiny brain) keep nothing.
     let keptItems: Kept[] = [];
+    let couldKeep = !!picked.keep;
     if (picked.keep) {
       try {
         const found = await picked.keep(message, memory.openTodos().map((t) => t.text), memory.data.facts.map((f) => f.text));
@@ -225,9 +235,15 @@ export function Companion() {
           if (keptItems.length) saveMemory();
         }
       } catch {
-        // local model not running: she'll answer with her own brain below, and keep nothing
+        couldKeep = false; // local model not running: she'll answer with her own brain below, and keep nothing
       }
     }
+    // Asked to remember / remind / note something, but nothing could be kept: say so, don't pretend.
+    const cantKeepNote = !couldKeep && looksLikeKeeping(message)
+      ? s.settings.brain === 'local'
+        ? "nothing was saved: the local model isn't running (her little brain can't keep reminders or notes)"
+        : 'nothing was saved: her little brain can\'t keep reminders or notes. Tray → Brain → Local model'
+      : '';
     if (id !== talkRef.current) return;
     // 2. Her answer, knowing what she remembers and what she just kept.
     const req = {
@@ -249,6 +265,7 @@ export function Companion() {
       }
       if (id !== talkRef.current) return;
       mimi.setBusy('reply', false);
+      if (cantKeepNote) setBrainNote(cantKeepNote); // more useful than "which brain answered"
       act.current.doActs(reply.acts);
       // If something was kept but the model only gestured (or said nothing), she confirms it herself: you should
       // never have to guess whether a reminder was really set.
@@ -566,6 +583,7 @@ export function Companion() {
         if (s.app?.name !== a.name) s.app = { name: a.name, kind: kindOf(a.name, a.id), since: Date.now() };
       }),
       desk.onMemoryWiped(() => {
+        memoryState.current.wiped = true;
         memory.forgetEverything();
         act.current.forgetChat(); // the conversation so far goes too, or she could still bring something up
         act.current.say("…huh. it's like we just met. hi! i'm mimi.");
@@ -575,7 +593,15 @@ export function Companion() {
         if (l.chatOpen && !l.draft.trim() && !l.replying) act.current.closeChat(false);
       }),
     ];
-    desk.memoryLoad().then((saved) => { if (saved) memory.data = new Memory(saved).data; });
+    memoryReady.current = desk.memoryLoad().then(
+      (saved) => {
+        const st = memoryState.current;
+        if (saved && !st.wiped) memory.mergeLoaded(saved); // "forget everything" during the load wins
+        st.loaded = true;
+        if (st.saveWaiting) desk.memorySave(memory.data);
+      },
+      () => { memoryState.current.loaded = true; }, // unreadable: start fresh, and saving is safe again
+    );
     desk.appNow().then((a) => { if (a && !s.app) s.app = { name: a.name, kind: kindOf(a.name, a.id), since: Date.now() }; });
     return () => {
       window.removeEventListener('pointermove', pointer);
@@ -608,9 +634,9 @@ export function Companion() {
       if (showThoughts.current) setThoughts(life.thought());
       // Reminders: when their time comes and you're at the computer (otherwise as soon as you're back).
       // Waits only if you've been away 5+ minutes (or the screen is locked); then it greets you when you're back.
-      if (!s.locked && s.idle < AWAY_SEC && !l.replying) act.current.remind(now);
+      if (memoryState.current.loaded && !s.locked && s.idle < AWAY_SEC && !l.replying) act.current.remind(now);
       // Speaking first: every 15 s she considers it (src/brain/initiative.ts decides).
-      if (n % 15 === 0 && !s.starting) {
+      if (n % 15 === 0 && !s.starting && memoryState.current.loaded) {
         const today = new Date().toDateString();
         const ok = goodMoment({
           now, idleSec: s.idle, focus: s.focus, asleep: mood.asleep, locked: s.locked,

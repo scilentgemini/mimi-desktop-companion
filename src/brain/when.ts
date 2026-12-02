@@ -43,9 +43,13 @@ export function parseWhen(input: string, now = new Date(), defaultHour = 9): Whe
 
   // The time: "at 3pm", "3:30", "15:00", "at 9", "noon", "this afternoon", "end of day".
   let hour: number | null = null, minute = 0, ampm: string | null = null, named = false; // named: "noon", "evening"…
-  const clock = t.match(/ (?:at |by |around )?(\d{1,2})(?::(\d{2}))? ?(am|pm|a m|p m)? /);
-  const hasClockWords = clock && (clock[3] || clock[2] || / (at|by|around) \d/.test(t));
-  if (clock && hasClockWords) {
+  // The number that IS the time: one with a cue of its own ("at 3", "3pm", "4:30"). Checking for a cue anywhere and
+  // then reading the first number made "call 2 people at 3pm" a 2 o'clock reminder.
+  let clock: RegExpMatchArray | null = null;
+  for (const c of t.matchAll(/ (at |by |around )?(\d{1,2})(?::(\d{2}))? ?(am|pm|a m|p m)?(?= )/g)) {
+    if (c[1] || c[3] || c[4]) { clock = [c[0], c[2], c[3], c[4]] as unknown as RegExpMatchArray; break; }
+  }
+  if (clock) {
     hour = Number(clock[1]);
     minute = Number(clock[2] ?? 0);
     ampm = clock[3]?.replace(' ', '') ?? null;

@@ -69,7 +69,10 @@ function setSetting(key, value) {
   if (key === 'hotkey') registerHotkey();
   if (key === 'startAtLogin') app.setLoginItemSettings({ openAtLogin: value });
   if (key === 'brain' && value === 'local') warmUp();
-  if (key === 'noticeApps') (value ? watchApps() : stopWatchingApps());
+  if (key === 'noticeApps') {
+    winRestarts = 0; // switching it on again is a fresh start
+    if (value) watchApps(); else stopWatchingApps();
+  }
   send('settings', settings);
   trayMenu(); // radio marks and the shortcut shown next to "Talk to Mimi"
 }
@@ -246,6 +249,7 @@ function warmUp() {
 let appWatch = null; // { stop() }
 let lastApp = '';
 let currentApp = null; // { name, id }: what the page gets when it asks (after loading, it may miss the last change)
+let winRestarts = 0; // Windows: quick failures in a row of the PowerShell watcher
 ipcMain.handle('mimi:app-now', () => (appWatch ? currentApp : null));
 function reportApp(name, id) {
   name = (name || '').trim();
@@ -296,8 +300,24 @@ function watchApps() {
         reportApp(name, id);
       }
     });
-    ps.on('error', () => {}); // no PowerShell: she just won't notice apps
-    appWatch = { stop: () => ps.kill() };
+    const startedAt = Date.now();
+    const handle = { stopped: false, stop: () => { handle.stopped = true; ps.kill(); } };
+    appWatch = handle;
+    // If PowerShell dies (crash, killed by antivirus, the system closing it), clear the watch so it can be
+    // restarted: otherwise appWatch stays set and she silently stops noticing apps until the setting is toggled.
+    // Same cleanup for 'exit' and 'error': Node may not send 'exit' after a spawn error (no PowerShell at all), and
+    // the check below makes running it twice harmless.
+    const gone = () => {
+      if (appWatch !== handle || handle.stopped) return; // switched off on purpose, or already cleaned up
+      appWatch = null;
+      lastApp = '';
+      currentApp = null;
+      winRestarts = Date.now() - startedAt > 60_000 ? 0 : winRestarts + 1; // a long healthy run resets the count
+      if (settings.noticeApps && winRestarts < 5) setTimeout(() => { if (settings.noticeApps) watchApps(); }, 5000);
+      else if (winRestarts >= 5) console.warn('Mimi: the app watcher keeps stopping; giving up until the setting is switched on again');
+    };
+    ps.on('exit', gone);
+    ps.on('error', gone);
   }
 }
 function stopWatchingApps() {

@@ -118,6 +118,24 @@ export class Memory {
   }
 
   forgetEverything() { this.data = empty(); }
+
+  /**
+   * Her saved memory arrived (loading is asynchronous). Anything kept in the meantime is added on top of it, not
+   * thrown away, and the saved memory isn't replaced by the near-empty one she started with.
+   */
+  mergeLoaded(saved: MemoryData) {
+    const early = this.data;
+    const loaded = new Memory(saved).data;
+    const add = <T extends { id: string }>(base: T[], extra: T[]) => [...base, ...extra.filter((e) => !base.some((b) => b.id === e.id))];
+    this.data = {
+      ...loaded,
+      name: early.name ?? loaded.name,
+      facts: add(loaded.facts, early.facts),
+      notes: add(loaded.notes, early.notes),
+      todos: add(loaded.todos, early.todos),
+      reminders: add(loaded.reminders, early.reminders),
+    };
+  }
 }
 
 /** Does `message` introduce the speaker as `name`? ("my name is X", "i'm X", "call me X", "this is X", "it's X") */
