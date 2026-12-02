@@ -4,7 +4,7 @@
 //
 // Dev:   npm run dev          (Vite dev server + this, with hot reload of the page)
 // Built: npm run build && npm start
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, screen, session, shell, systemPreferences, Tray } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, sep } from 'node:path';
@@ -38,7 +38,7 @@ let hotkey = null; // the shortcut actually registered (null = none / taken by a
 // what "large" or "zippy" means is in src/companion/settings.ts. To add one: a list here + a value there.
 const CHOICES = {
   style: [['3d', '3D'], ['pixel', 'Pixel art']],
-  brain: [['local', 'Local model (Ollama)'], ['tiny', 'Her own little brain']],
+  brain: [['local', 'Local model (Ollama)'], ['cloudflare', 'Cloudflare (sends your chats)'], ['tiny', 'Her own little brain']],
   size: [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']],
   speed: [['calm', 'Calm'], ['normal', 'Normal'], ['zippy', 'Zippy']],
   personality: [['steady', 'Predictable'], ['balanced', 'Balanced'], ['impulsive', 'Impulsive']],
@@ -54,6 +54,7 @@ const DEFAULTS = {
   speak: false, // read her replies out loud (system voice, offline)
   listen: false, // listen for "mimi" all the time (microphone stays on); tap-to-talk works without it
   listenHotkey: LISTEN_KEYS[0], // tap once, say one sentence
+  hearing: 'local', // who turns your spoken sentence into text: 'local' (Whisper here), 'cloudflare', 'basic' (Vosk only)
 };
 let settings = { ...DEFAULTS };
 const settingsFile = () => join(app.getPath('userData'), 'settings.json');
@@ -498,6 +499,103 @@ async function downloadVoiceModel() {
 // macOS asks once ("Mimi would like to access the microphone"); the answer lives in System Settings.
 ipcMain.handle('mimi:mic-access', async () => (process.platform === 'darwin' ? systemPreferences.askForMediaAccess('microphone') : true));
 
+// --- Cloudflare Workers AI (optional hearing) -------------------------------------------------------------------
+// Your own Cloudflare account and token, typed into a small window (Tray → Hearing → Cloudflare key…), never in the
+// code. Stored encrypted with the OS keychain (safeStorage) in her data folder, used only here in the main process:
+// the page never sees it. Only the sentence after "mimi" (or a tap-to-talk sentence) is sent, never the listening.
+const CF_MODEL = '@cf/openai/whisper-large-v3-turbo';
+// Words she hears a lot, as context for Whisper: it then prefers "Spotify" over "spot if I".
+const CF_PROMPT = 'Mimi, open Spotify. Open Figma. Go to YouTube. Pause the music, skip this song, louder, mute. How much battery do I have? Remind me in 20 minutes. Add coffee beans to my list.';
+const cfFile = () => join(app.getPath('userData'), 'cloudflare.key');
+function cfRead() {
+  try {
+    if (!existsSync(cfFile()) || !safeStorage.isEncryptionAvailable()) return null;
+    return JSON.parse(safeStorage.decryptString(readFileSync(cfFile())));
+  } catch {
+    return null; // unreadable (e.g. copied from another computer): as if no key
+  }
+}
+/** A tiny 16 kHz mono 16-bit WAV of silence, to check a key with one real (very cheap) call. */
+function silentWav(ms = 500) {
+  const n = Math.round(16 * ms), b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVE', 8); b.write('fmt ', 12); b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(16000, 24); b.writeUInt32LE(32000, 28); b.writeUInt16LE(2, 32);
+  b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  return b;
+}
+// The models she may call with your key: Whisper for hearing, one chat model for her brain. Nothing else.
+const CF_BRAIN = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+const CF_MODELS = new Set([CF_MODEL, CF_BRAIN]);
+async function cfRun({ accountId, token }, model, input) {
+  if (!CF_MODELS.has(model)) throw new Error('not a model she uses');
+  const res = await net.fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || body.success === false) {
+    const why = body.errors?.[0]?.message ?? `HTTP ${res.status}`;
+    throw new Error(res.status === 401 || res.status === 403 ? `the token was refused (${why}): it needs Workers AI permission` : why);
+  }
+  return body.result ?? body; // the docs don't show the REST envelope for every model: take either
+}
+async function cfWhisper(key, wavBase64, extra = {}) {
+  const r = await cfRun(key, CF_MODEL, { audio: wavBase64, language: 'en', ...extra });
+  return String(r?.text ?? '').trim();
+}
+ipcMain.handle('mimi:cf-status', () => { const k = cfRead(); return { saved: !!k, accountId: k?.accountId ?? '' }; });
+ipcMain.handle('mimi:cf-save', async (_e, { accountId, token } = {}) => {
+  accountId = String(accountId ?? '').trim(); token = String(token ?? '').trim();
+  if (!/^[0-9a-f]{32}$/i.test(accountId)) return { ok: false, error: 'the account ID is 32 letters and numbers (Cloudflare dashboard → Workers AI)' };
+  if (!/^[\w-]{20,}$/.test(token)) return { ok: false, error: "that token doesn't look right" };
+  if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: "this computer can't store it encrypted, so it isn't saved" };
+  try {
+    await cfWhisper({ accountId, token }, silentWav().toString('base64')); // proves the account, token and permission
+  } catch (e) {
+    return { ok: false, error: String(e?.message ?? e) };
+  }
+  writeFileSync(cfFile(), safeStorage.encryptString(JSON.stringify({ accountId, token })));
+  if (keyFor) setSetting(keyFor, 'cloudflare'); // you picked Cloudflare in the tray before there was a key
+  keyFor = null;
+  trayMenu();
+  return { ok: true };
+});
+ipcMain.handle('mimi:cf-remove', () => {
+  rmSync(cfFile(), { force: true });
+  if (settings.hearing === 'cloudflare') setSetting('hearing', 'local');
+  if (settings.brain === 'cloudflare') setSetting('brain', 'local');
+  trayMenu();
+  return true;
+});
+// Her Cloudflare brain: one chat call (her reply, her "what should I keep?" form, or an opener), body built by the page.
+ipcMain.handle('mimi:cf-chat', async (_e, input) => {
+  const key = cfRead();
+  if (!key) throw new Error('no Cloudflare key saved');
+  if (!input || !Array.isArray(input.messages) || JSON.stringify(input).length > 200_000) throw new Error('not a chat request');
+  return cfRun(key, CF_BRAIN, input);
+});
+ipcMain.handle('mimi:cf-transcribe', async (_e, wavBase64) => {
+  const key = cfRead();
+  if (!key) throw new Error('no Cloudflare key saved');
+  if (typeof wavBase64 !== 'string' || wavBase64.length > 8_000_000) throw new Error('not audio');
+  return cfWhisper(key, wavBase64, { vad_filter: true, initial_prompt: CF_PROMPT });
+});
+let keyWin = null;
+let keyFor = null; // the tray choice that opened the key window ('brain' or 'hearing'): picked once a key is saved
+function openKeyWindow() {
+  if (keyWin) return keyWin.focus();
+  keyWin = new BrowserWindow({
+    width: 460, height: 470, resizable: false, minimizable: false, maximizable: false, title: 'Cloudflare key',
+    webPreferences: { preload: join(here, 'key-preload.cjs') },
+  });
+  keyWin.removeMenu();
+  keyWin.loadFile(join(here, 'key.html'));
+  if (process.platform === 'darwin') app.focus({ steal: true });
+  keyWin.on('closed', () => { keyWin = null; keyFor = null; });
+}
+
 // --- Quiet / hide for an hour (tray) --------------------------------------------------------------------------
 // For calls, screen sharing and presenting: things she can't detect on her own (a call in a browser looks like
 // browsing). Kept here, not in settings: an hour-long pause shouldn't survive a restart.
@@ -535,6 +633,7 @@ ipcMain.handle('mimi:dev', (_e, cmd) => {
   if (cmd === 'quiet-off') setQuiet(false);
   if (cmd === 'hide') setHidden(true);
   if (cmd === 'show') setHidden(false);
+  if (cmd === 'cf-key') openKeyWindow();
   return { quietUntil, hiddenUntil, visible: !!win?.isVisible(), menu: lastMenu?.items.slice(0, 4).map((i) => i.label) };
 });
 
@@ -604,7 +703,20 @@ function trayMenu() {
       : { label: 'Hide for 1 hour', click: () => setHidden(true) },
     { type: 'separator' },
     { label: 'Style', submenu: radio('style') },
-    { label: 'Brain', submenu: [...radio('brain'), { type: 'separator' }, { label: `local model: ${settings.localModel}`, enabled: false }] },
+    {
+      label: 'Brain',
+      submenu: [
+        ...radio('brain').map((item, i) => CHOICES.brain[i][0] !== 'cloudflare' ? item : {
+          ...item,
+          label: `${item.label}${cfRead() ? '' : ' — needs a key'}`,
+          // No key yet: open the key window instead of picking a brain that can't answer. Saving it picks this.
+          click: () => { if (cfRead()) setSetting('brain', 'cloudflare'); else { keyFor = 'brain'; trayMenu(); openKeyWindow(); } },
+        }),
+        { type: 'separator' },
+        { label: `local model: ${settings.localModel}`, enabled: false },
+        { label: cfRead() ? 'Cloudflare key… (saved)' : 'Cloudflare key…', click: openKeyWindow },
+      ],
+    },
     { label: 'Size', submenu: radio('size') },
     { label: 'Speed', submenu: radio('speed') },
     { label: 'Personality', submenu: radio('personality') },
@@ -630,6 +742,19 @@ function trayMenu() {
     { label: 'Stay put', type: 'checkbox', checked: settings.stayPut, click: (i) => setSetting('stayPut', i.checked) },
     { label: 'Speak her replies', type: 'checkbox', checked: settings.speak, click: (i) => setSetting('speak', i.checked) },
     { label: `Listen for "mimi"`, type: 'checkbox', checked: settings.listen, click: (i) => setSetting('listen', i.checked) },
+    {
+      label: 'Hearing',
+      submenu: [
+        { label: 'On this computer (Whisper)', type: 'radio', checked: settings.hearing === 'local', click: () => setSetting('hearing', 'local') },
+        {
+          label: `Cloudflare (sends what you say)${cfRead() ? '' : ' — needs a key'}`, type: 'radio', checked: settings.hearing === 'cloudflare',
+          click: () => { if (cfRead()) setSetting('hearing', 'cloudflare'); else { keyFor = 'hearing'; trayMenu(); openKeyWindow(); } },
+        },
+        { label: 'Basic (fastest, less accurate)', type: 'radio', checked: settings.hearing === 'basic', click: () => setSetting('hearing', 'basic') },
+        { type: 'separator' },
+        { label: cfRead() ? 'Cloudflare key… (saved)' : 'Cloudflare key…', click: openKeyWindow },
+      ],
+    },
     {
       label: 'Talk shortcut',
       submenu: [

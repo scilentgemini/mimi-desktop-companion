@@ -8,6 +8,31 @@ import { ACT_TOOL, PERSONA, stateNote, tidy, toActs } from './persona';
 
 const HISTORY = 8; // turns of the conversation an engine sees
 
+type Message = { role: string; content: string };
+const past = (history: ReplyRequest['history']): Message[] =>
+  history.slice(-HISTORY).map((t) => ({ role: t.who === 'you' ? 'user' : 'assistant', content: t.text }));
+
+/** What every model engine sees for a reply: persona, her state, her memory, what was just kept, the chat. */
+function replyMessages({ history, message, state, memory, kept }: ReplyRequest): Message[] {
+  const justKept = kept?.length
+    ? `\n\nFrom this message, just now: ${kept.join('; ')}. Mention it briefly and naturally in your reply.`
+    : '\n\nNothing was saved from this message, so don\'t promise to remember, note or remind anything.';
+  return [
+    { role: 'system', content: `${PERSONA}\n\n${stateNote(state)}${memory ? `\n\n${memory}` : ''}${justKept}` },
+    ...past(history),
+    { role: 'user', content: message },
+  ];
+}
+
+/** She speaks first: same persona and memory, and an instruction instead of a message. */
+function openerMessages({ topic, state, memory, history }: OpenerRequest): Message[] {
+  return [
+    { role: 'system', content: `${PERSONA}\n\n${stateNote(state)}${memory ? `\n\n${memory}` : ''}` },
+    ...past(history),
+    { role: 'user', content: `(Your friend is at the computer but hasn't said anything. You start a little conversation: ${topic}. One short friendly line, ideally a question. Don't greet them like you just met.)` },
+  ];
+}
+
 /**
  * A local model served by Ollama (https://ollama.com) on this computer. Free, private, works offline.
  * `send` is how the body reaches Ollama: the desktop goes through Electron's main process (no browser CORS rules,
@@ -27,24 +52,13 @@ export class OllamaEngine implements Engine {
     this.temperature = temperature;
   }
 
-  async reply({ history, message, state, memory, kept }: ReplyRequest): Promise<Reply> {
-    const justKept = kept?.length
-      ? `\n\nFrom this message, just now: ${kept.join('; ')}. Mention it briefly and naturally in your reply.`
-      : '\n\nNothing was saved from this message, so don\'t promise to remember, note or remind anything.';
-    return this.chat([
-      { role: 'system', content: `${PERSONA}\n\n${stateNote(state)}${memory ? `\n\n${memory}` : ''}${justKept}` },
-      ...history.slice(-HISTORY).map((t) => ({ role: t.who === 'you' ? 'user' : 'assistant', content: t.text })),
-      { role: 'user', content: message },
-    ]);
+  async reply(req: ReplyRequest): Promise<Reply> {
+    return this.chat(replyMessages(req));
   }
 
   /** She speaks first: same persona and memory, and an instruction instead of a message. */
-  async opener({ topic, state, memory, history }: OpenerRequest): Promise<Reply> {
-    return this.chat([
-      { role: 'system', content: `${PERSONA}\n\n${stateNote(state)}${memory ? `\n\n${memory}` : ''}` },
-      ...history.slice(-HISTORY).map((t) => ({ role: t.who === 'you' ? 'user' : 'assistant', content: t.text })),
-      { role: 'user', content: `(Your friend is at the computer but hasn't said anything. You start a little conversation: ${topic}. One short friendly line, ideally a question. Don't greet them like you just met.)` },
-    ]);
+  async opener(req: OpenerRequest): Promise<Reply> {
+    return this.chat(openerMessages(req));
   }
 
   async keep(message: string, openTodos: string[], knownFacts: string[]): Promise<Extracted | null> {
@@ -64,7 +78,7 @@ export class OllamaEngine implements Engine {
     }
   }
 
-  private async chat(messages: { role: string; content: string }[]): Promise<Reply> {
+  private async chat(messages: Message[]): Promise<Reply> {
     const r = await this.send({
       model: this.model(),
       messages,
@@ -85,6 +99,80 @@ export type OllamaChatResponse = {
   message?: { content?: string; tool_calls?: { function?: { name?: string; arguments?: unknown } }[] };
   error?: string;
 };
+
+/**
+ * A bigger model on Cloudflare Workers AI, with your own account and key (saved by the desktop's main process,
+ * which makes the call: the page never sees the key). Runs anywhere with internet, no download, no GPU, but your
+ * chats and what she remembers about you leave this computer. Same persona, act tool and keeping form as Ollama;
+ * only the request shape differs (Workers AI takes flat tools and `response_format` instead of `format`).
+ */
+export class CloudflareEngine implements Engine {
+  readonly streams = false;
+  readonly name = 'Cloudflare';
+  private send: (input: object) => Promise<unknown>;
+  private temperature: () => number;
+
+  constructor(send: (input: object) => Promise<unknown>, temperature: () => number = () => 0.7) {
+    this.send = send;
+    this.temperature = temperature;
+  }
+
+  async reply(req: ReplyRequest): Promise<Reply> {
+    return this.chat(replyMessages(req));
+  }
+
+  async opener(req: OpenerRequest): Promise<Reply> {
+    return this.chat(openerMessages(req));
+  }
+
+  async keep(message: string, openTodos: string[], knownFacts: string[]): Promise<Extracted | null> {
+    let r: CloudflareResult;
+    try {
+      r = (await this.send({
+        messages: [{ role: 'system', content: keepPrompt(openTodos, knownFacts.slice(-30)) }, { role: 'user', content: message }],
+        response_format: { type: 'json_schema', json_schema: KEEP_SCHEMA }, // JSON mode: exactly this form
+        temperature: 0,
+        max_tokens: 300,
+      })) as CloudflareResult;
+    } catch (e) {
+      if (/JSON Mode couldn't be met/i.test(String(e))) return null; // it couldn't fill the form: keep nothing
+      throw e; // no key, no internet, refused token: the caller says nothing was saved
+    }
+    try {
+      const answer = answerText(r);
+      const form = typeof answer === 'string' ? JSON.parse(answer) : answer;
+      return normalizeKept(form ?? null);
+    } catch {
+      return null;
+    }
+  }
+
+  private async chat(messages: Message[]): Promise<Reply> {
+    // No act tool here: given one, this model answered with only a gesture and no words (3 of 4 tries). Instead
+    // she writes a gesture as "*wave*", which tidy() turns into the real move and removes from her words.
+    const [system, ...rest] = messages;
+    const r = (await this.send({
+      messages: [{ ...system, content: inlineGestures(system.content) }, ...rest],
+      temperature: this.temperature(),
+      max_tokens: 120, // two short sentences (tidy() trims the rest); output tokens are the expensive part
+    })) as CloudflareResult;
+    const answer = answerText(r);
+    const { text, acts } = tidy(typeof answer === 'string' ? answer : '');
+    return { text: text || (acts.length ? '' : '…'), acts, engine: this.name };
+  }
+}
+/** The persona, with its act-tool lines swapped for "*wave*"-style gestures (only her clips; tidy() knows them). */
+function inlineGestures(persona: string): string {
+  const how = 'add one at the very end in asterisks: *wave*, *hop*, *nod*, *ear_wiggle*, *look_around* or *think*';
+  return persona
+    .replace('- no emoji and no *actions* in the text: when a gesture fits, use the act tool instead', `- no emoji; when a gesture fits, ${how}`)
+    .replace(/You have a body\.[^\n]*call the act tool\./, `You have a body. To wave, hop, nod, wiggle your ears, look around or think, ${how}.`);
+}
+type CloudflareResult = { response?: unknown; choices?: { message?: { content?: unknown } }[] } | null;
+/** Workers AI answers in its own shape (`response`) and, for some models, OpenAI's too (`choices`): take either. */
+function answerText(r: CloudflareResult): unknown {
+  return r?.response ?? r?.choices?.[0]?.message?.content ?? '';
+}
 
 /** Her own chat-brain from Lab 02: always there, even offline, and entirely hers. Streams letter by letter. */
 export class TinyEngine implements Engine {

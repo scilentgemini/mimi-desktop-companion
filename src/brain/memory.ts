@@ -108,7 +108,7 @@ export class Memory {
   promptNote(now = new Date()): string {
     const d = this.data;
     const lines: string[] = [];
-    lines.push(d.name ? `Your friend's name is ${d.name}.` : "You don't know your friend's name yet.");
+    lines.push(d.name ? `Your friend's name is ${d.name}.` : "You don't know your friend's name yet: never guess or make one up.");
     const facts = [...d.facts].reverse().slice(0, 12);
     if (facts.length) lines.push(`Things you remember about them: ${facts.map((f) => f.text + (f.when ? ` (${f.when})` : '')).join('; ')}.`);
     const todos = this.openTodos().slice(-6);

@@ -34,7 +34,7 @@ export function stateNote(s: InnerState): string {
   const time = h < 5 ? 'the middle of the night' : h < 12 ? 'morning' : h < 17 ? 'afternoon' : h < 22 ? 'evening' : 'late at night';
   const energy = s.mood.energy > 0.66 ? 'full of energy' : s.mood.energy > 0.33 ? 'fairly awake' : 'tired';
   const lines = [
-    `Right now it is ${time}. You feel ${s.moodWord} and ${energy}.`,
+    `Right now it is ${time} (${s.now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} on ${s.now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}). You feel ${s.moodWord} and ${energy}.`,
     s.asleep ? 'You were dozing a moment ago and just woke up.' : '',
     s.doing ? `You were ${s.doing} when your friend spoke to you.` : '',
     s.youBusy ? 'Your friend has been busy typing, so keep it extra short.' : '',

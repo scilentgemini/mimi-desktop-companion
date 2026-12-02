@@ -60,3 +60,21 @@ export function onTheHour(now = Date.now()): string | null {
 function pick<T>(xs: T[]): T {
   return xs[Math.floor(Math.random() * xs.length)];
 }
+
+/**
+ * "what time is it?", "what's the date?", "what day is it today?": answered from the computer's clock by code.
+ * Instant and always right; a model only knows the time if it's told, and once read "what time is it?" as a
+ * battery check. Returns null for anything else ("do you have time for a chat?" isn't asking the time).
+ */
+export function answerClock(message: string, now = new Date()): string | null {
+  const m = message.toLowerCase().replace(/[’']/g, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const time = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase();
+  const day = now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }).toLowerCase();
+  if (/^(mimi )?(hey |hi )?(mimi )?(what time is it|whats the time|what is the time|do you know (what time it is|the time)|time please|got the time)( now| right now)?( mimi)?$/.test(m)) {
+    return `it's ${time}!`;
+  }
+  if (/^(mimi )?(whats|what is) (the date|todays date|the date today)( today)?( mimi)?$|^(mimi )?what day is (it|today)( today)?( mimi)?$/.test(m)) {
+    return `it's ${day}!`;
+  }
+  return null;
+}

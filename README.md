@@ -33,7 +33,8 @@ chat with her.
 ## Requirements
 - **macOS** or **Windows 10/11**
 - **[Node.js](https://nodejs.org) 20 or newer**
-- Optional, for her smart brain: **[Ollama](https://ollama.com)** and about 2 GB of disk space
+- Optional, for her smart brain: **[Ollama](https://ollama.com)** and about 2 GB of disk space, **or** your own
+  **Cloudflare** account (no download, works on any computer with internet)
 
 ## Get started
 ```bash
@@ -62,7 +63,13 @@ ollama pull bonsai-2:4b
 ollama pull bonsai-2:4b
 ```
 
-Without Ollama, Mimi still chats with **her own little brain**: a tiny network trained from scratch just for her.
+**Or use Cloudflare instead** (no download, nothing heavy running on your computer): pick *Tray → Brain →
+Cloudflare* and paste your Account ID and a Workers AI API token into the window that opens (see
+[Privacy](#privacy) for what is sent). She then thinks with `llama-3.3-70b-instruct-fp8-fast` on Cloudflare
+Workers AI, a much bigger model than the local one, billed to your Cloudflare account: roughly $0.001–0.002 per
+message at the time of writing.
+
+Without either, Mimi still chats with **her own little brain**: a tiny network trained from scratch just for her.
 It's charming, but much less clever.
 
 ## Using Mimi
@@ -95,7 +102,7 @@ Click her icon in the menu bar / tray:
 | Setting | Choices |
 |---|---|
 | **Style** | 3D · Pixel art (her live 3D body, redrawn as a crisp pixel-art sprite) |
-| **Brain** | Local model (Ollama) · Her own little brain |
+| **Brain** | Local model (Ollama) · Cloudflare (your own key, sends your chats) · Her own little brain · **Cloudflare key…** |
 | **Size** | Small · Medium · Large |
 | **Speed** | Calm · Normal · Zippy |
 | **Personality** | Predictable · Balanced · Impulsive |
@@ -104,6 +111,7 @@ Click her icon in the menu bar / tray:
 | **Her memory** | open her memory file · open her action log · forget everything · forget apps & sites she may open |
 | **Listen for "mimi"** | off by default; keeps the microphone on so you can say "mimi, …" (paused while she's hidden, quiet, in a call app, or you're away) |
 | **Talk shortcut** | the tap-to-talk shortcut, or none |
+| **Hearing** | who turns your spoken sentence into text: **On this computer (Whisper)** (default), **Cloudflare** (your own key, sends what you say), or **Basic** (fastest, least accurate) · **Cloudflare key…** |
 | **Speak her replies** | off by default; reads her lines out loud with a system voice (never while quiet or in a call app) |
 | **Notice which app I'm using** | off by default; when on, she knows the name of the app in front (nothing else) |
 | **Stay put** | she stays in her spot (still floating gently); she only moves when you drag her or call her |
@@ -125,7 +133,7 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   (e.g. "Figma"), never window titles or contents. On a Mac this uses the built-in `lsappinfo` tool and needs no
   permission. Turn it off and she forgets which app you were in.
 - **Her chat** goes only to the language model on your own machine (Ollama, at `localhost`), or to her own little
-  brain.
+  brain, unless you pick *Brain → Cloudflare* (below).
 - **What she remembers about you** (your name, what you told her, notes, to-dos, reminders) is a plain file,
   `memory.json`, in the app's data folder. Open it any time from Tray → Her memory, or wipe it with
   **Forget everything**. Her mood, wants, position and your settings live in the same folder:
@@ -140,14 +148,34 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   you say is recorded, saved or sent. With *Listen for "mimi"* on, the microphone stays on (macOS shows the orange
   dot) except while she's hidden, quiet, in a call app, or you're away; tap-to-talk only opens it for one sentence.
   Listening costs roughly 10–15% of one CPU core and about 1 GB of memory while the model is loaded.
+  Your **sentence** (after "mimi", or tap-to-talk) is then transcribed by
+  [Whisper](https://github.com/openai/whisper) on your computer's GPU (`whisper-base.en`, ~75 MB, downloaded once
+  from Hugging Face): about 3× fewer mistakes than the listening model, around 0.2 s a sentence.
+- **Cloudflare hearing (optional):** if you choose *Hearing → Cloudflare*, the sentence you speak (never the
+  "mimi" listening) is sent to Cloudflare Workers AI (`whisper-large-v3-turbo`, listed with zero data retention),
+  using **your own** Cloudflare account. You paste the Account ID and an API token (Workers AI template) into
+  *Hearing → Cloudflare key…*; it's checked with one tiny real call, stored **encrypted** with your system keychain
+  in her data folder, and used only by the app's main process. It's never in the code. Costs are billed to your
+  Cloudflare account (about $0.0005 per minute of speech at the time of writing).
+- **Cloudflare brain (optional):** if you choose *Brain → Cloudflare*, each message you send her goes to
+  Cloudflare Workers AI (`llama-3.3-70b-instruct-fp8-fast`, listed with zero data retention) with your own key,
+  **together with** her persona, your last few messages, what she remembers about you (name, facts, open to-dos,
+  upcoming reminders) and, if you turned it on, the name of the app you're in. That's how she can answer like
+  she knows you. The same key window and encrypted storage are used as for hearing; *Remove key* switches her
+  back to the local model.
 - **She only speaks up when it suits you:** never while you're typing, not late at night, at most a few times a day.
 
 ## Troubleshooting
 - **Her bubble says "her own little brain (local model not running)".** Ollama isn't running, or the model isn't
   downloaded. Start Ollama (`brew services start ollama` on a Mac, or open the Ollama app) and run
   `ollama pull bonsai-2:4b`.
+- **Her bubble says "her own little brain (no Cloudflare key saved…)" or "(Cloudflare refused the key)".** Open
+  *Tray → Brain → Cloudflare key…* and save a token made with the Workers AI template. "(Cloudflare couldn't be
+  reached)" means no internet: she answers with her own brain until it's back.
 - **"skip" or "pause" doesn't work.** On a Mac she controls Spotify or the Music app; macOS asks once whether she may
   control it. If you said no, allow it in System Settings → Privacy & Security → Automation.
+- **She mishears words.** Make sure *Hearing* is *On this computer (Whisper)* (or *Cloudflare*, which is the most
+  accurate); *Basic* is the listening model alone and gets more words wrong, especially with non-American accents.
 - **She doesn't hear me.** macOS asks once for the microphone; if you said no, allow it in System Settings →
   Privacy & Security → Microphone. Speak after she wiggles her ears, and pause briefly at the end of your sentence.
 - **She wakes up when nobody said "mimi".** Words that sound very close can still wake her now and then; she only

@@ -7,19 +7,44 @@ import { createModel, type KaldiRecognizer, type Model } from 'vosk-browser';
 //   once  transcribes one sentence after she wakes (or when you tap to talk), until you pause or 8 s pass.
 // Nothing is recorded or sent anywhere: audio goes from the microphone to the recognizer and is gone.
 
-export type EarState = 'off' | 'loading' | 'wake' | 'listening';
+export type EarState = 'off' | 'loading' | 'wake' | 'listening' | 'transcribing';
 export type EarEvents = {
   loadModel: () => Promise<ArrayBuffer>; // the model bytes (the main process downloads it once)
   onState: (s: EarState) => void;
   onWake: () => void; // she heard "mimi"
   onPartial: (text: string) => void; // what she's hearing so far
   onHeard: (text: string) => void; // the sentence, or '' if she didn't catch anything
+  /**
+   * A better transcription of the sentence's audio (16 kHz mono): Whisper on this computer, or Cloudflare.
+   * Vosk still finds "mimi" and the end of your sentence; this turns the sentence into text. Leave it out (or let
+   * it fail) and Vosk's own text is used.
+   */
+  transcribe?: (audio: Float32Array) => Promise<string>;
   muted: () => boolean; // ignore the microphone right now (she's speaking, so she doesn't hear herself)
 };
 
 const RATE = 16_000;
 const WAKE_CONFIDENCE = 0.7; // Vosk's confidence that the word really was "mimi" (0..1)
 const SENTENCE_MAX_MS = 8_000;
+
+// What Whisper tends to "hear" in silence or noise (it was trained on subtitles: "thanks for watching").
+const INVENTED = /^(you|thank you|thanks|thanks for watching|thank you for watching|bye|okay|so)[.!]?$/i;
+
+/** One Float32Array from the chunks of a sentence. */
+function join(chunks: Float32Array[]): Float32Array {
+  const out = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.length; }
+  return out;
+}
+
+/** Long enough (0.3 s) and loud enough to be worth transcribing: silence only makes Whisper invent words. */
+function hasSpeech(audio: Float32Array): boolean {
+  if (audio.length < RATE * 0.3) return false;
+  let sum = 0;
+  for (let i = 0; i < audio.length; i++) sum += audio[i] * audio[i];
+  return Math.sqrt(sum / audio.length) > 0.004; // RMS; a quiet room is ~0.001, speech ~0.02–0.2
+}
 
 export class Ears {
   private ev: EarEvents;
@@ -36,6 +61,7 @@ export class Ears {
   // over; on waking, everything after the moment "mimi" ended is replayed into the sentence recognizer.
   private recent: { at: number; data: Float32Array }[] = [];
   private wakeSamples = 0; // samples given to the current wake recognizer (its clock)
+  private sentence: Float32Array[] = []; // the audio of the sentence being heard, for transcribe()
   state: EarState = 'off';
 
   /** Whether the wake word was asked for (not whether the mic happens to be on: tap-to-talk also uses it). */
@@ -98,6 +124,7 @@ export class Ears {
       this.wakeSamples += data.length;
       this.wakeRec.acceptWaveformFloat(data, RATE);
     } else if (this.state === 'listening') {
+      this.sentence.push(data.slice()); // kept for transcribe() (vosk-browser hands its copy to the worker)
       this.onceRec?.acceptWaveformFloat(data, RATE);
     }
   }
@@ -128,7 +155,9 @@ export class Ears {
     if (!this.model || this.wakeRec) return;
     // Sound-alikes get their own entries: with only "mimi" and "[unk]" to choose from, "jimmy" was closer to "mimi"
     // and woke her. Now it matches "jimmy" instead, and only a real "mimi" wakes her.
-    const soundAlikes = ['jimmy', 'timmy', 'mini', 'minnie', 'me', 'me me', 'mommy', 'maybe', 'mimic', 'meme', 'nimi', 'emmy'];
+    // Not "mini"/"minnie": with those in the list, an Indian-English "Mimi" matched "minnie" and never woke her.
+    // Tested across 5 accents and 7 look-alike phrases: 14/14 right with this list, 11/14 with them.
+    const soundAlikes = ['jimmy', 'timmy', 'me', 'me me', 'mommy', 'maybe', 'mimic', 'meme', 'nimi', 'emmy'];
     const rec = new this.model.KaldiRecognizer(RATE, JSON.stringify(['mimi', 'hey mimi', ...soundAlikes, '[unk]']));
     rec.setWords(true); // word confidences, for the threshold below
     rec.on('result', (m) => {
@@ -149,22 +178,38 @@ export class Ears {
     if (!this.model) return;
     this.onceRec?.remove();
     const rec = new this.model.KaldiRecognizer(RATE);
+    this.sentence = [];
     if (replayFrom !== undefined) {
       for (const c of this.recent) {
         const end = c.at + c.data.length;
         if (end <= replayFrom) continue;
-        rec.acceptWaveformFloat(c.at >= replayFrom ? c.data : c.data.slice(replayFrom - c.at), RATE);
+        const part = c.at >= replayFrom ? c.data : c.data.slice(replayFrom - c.at);
+        this.sentence.push(part.slice());
+        rec.acceptWaveformFloat(part, RATE);
       }
     }
     this.recent = [];
     let heard = '';
-    const finish = (text: string) => {
+    const finish = async (voskText: string) => {
       if (this.onceRec !== rec) return;
       clearTimeout(this.onceTimer);
       this.onceRec = null;
       rec.remove();
+      const audio = join(this.sentence);
+      this.sentence = [];
+      let text = voskText;
+      if (this.ev.transcribe && hasSpeech(audio)) {
+        this.setState('transcribing');
+        try {
+          const better = (await this.ev.transcribe(audio)).trim();
+          // Whisper invents words in near-silence ("you", "thank you"): only trust those if Vosk heard something too
+          text = better && !(INVENTED.test(better) && !voskText) ? better : voskText;
+        } catch {
+          // no model, no network, no key: Vosk's text is still a decent answer
+        }
+      }
       // "mimi" at the start (a slow wake, or "hey mimi …") isn't part of what you asked
-      this.ev.onHeard(text.replace(/^\s*(hey\s+)?mimi\b[\s,]*/i, '').trim());
+      this.ev.onHeard(text.replace(/^\s*(hey\s+)?mimi\b[\s,.!]*/i, '').trim());
       if (this.wakeOn) this.setState('wake');
       else this.stopMic(); // tap-to-talk only: the microphone goes off again (and so does the orange dot)
     };

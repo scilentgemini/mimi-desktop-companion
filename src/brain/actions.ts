@@ -36,6 +36,31 @@ export function quickCommand(message: string): Action | null {
   return null;
 }
 
+/**
+ * Did your words actually ask for this? The model's form step suggests an action; this decides. Bigger models read
+ * too much into a message (Llama 70B turned "what time is it?" into a battery check and "what is the capital of
+ * japan?" into a web search), so each kind of action needs a word that belongs to it, and an app or site to open
+ * must be named in the message.
+ */
+export function askedFor(a: Action, message: string): boolean {
+  const m = message.toLowerCase();
+  const says = (re: RegExp) => re.test(m);
+  switch (a.type) {
+    case 'web_search': return says(/\b(search|look(ing)? ?(it |that |this )?up|google|duckduckgo|find (me|out)|browse)\b/);
+    case 'battery': return says(/\b(battery|charge|charging|charged|power|plugged)\b/);
+    case 'volume_up': case 'volume_down': case 'mute':
+      return says(/\b(volume|louder|quieter|softer|loud|quiet|sound|mute|unmute|turn (it )?(up|down))\b/);
+    case 'play_pause': case 'next_track': case 'previous_track':
+      return says(/\b(music|song|track|play|pause|resume|stop|skip|next|previous|spotify|album|playlist)\b/);
+    case 'open_app': case 'open_website': {
+      // The thing to open must be in what you said: "open figma" → figma. Its first word is enough ("youtube" for
+      // "youtube.com", "visual" for "visual studio code").
+      const name = (a.target ?? '').toLowerCase().replace(/^https?:\/\/(www\.)?/, '').split(/[\s./]/)[0];
+      return name.length >= 2 && m.includes(name);
+    }
+  }
+}
+
 /** Make the model's action (or anything else) safe: a type from the list, a short plain target where one is needed. */
 export function normalizeAction(raw: unknown): Action | null {
   const o = (raw ?? {}) as Record<string, unknown>;

@@ -4,7 +4,7 @@
 
 export type Settings = {
   style: '3d' | 'pixel'; // her look: the 3D body, or pixel art drawn from it (src/body/pixel.js)
-  brain: 'local' | 'tiny'; // who answers when you talk to her (src/brain/engines.ts)
+  brain: 'local' | 'cloudflare' | 'tiny'; // who answers when you talk to her (src/brain/engines.ts)
   localModel: string; // the Ollama model for 'local'
   size: 'small' | 'medium' | 'large';
   speed: 'calm' | 'normal' | 'zippy';
@@ -17,13 +17,14 @@ export type Settings = {
   speak: boolean; // she reads her replies out loud (system voice, offline)
   listen: boolean; // she listens for "mimi" all the time (offline recognition, microphone on)
   listenHotkey: string; // tap-to-talk shortcut
+  hearing: 'local' | 'cloudflare' | 'basic'; // who turns your spoken sentence into text (ears.ts transcribe)
 };
 
 export const DEFAULT_SETTINGS: Settings = {
   style: '3d',
   brain: 'local', localModel: 'bonsai-2:4b',
   size: 'medium', speed: 'normal', personality: 'balanced', replies: 'normal', stayPut: false, showThoughts: false, noticeApps: false,
-  allowed: [], speak: false, listen: false, listenHotkey: 'CommandOrControl+Shift+Enter',
+  allowed: [], speak: false, listen: false, listenHotkey: 'CommandOrControl+Shift+Enter', hearing: 'local',
 };
 
 /** Her canvas on screen, px. */

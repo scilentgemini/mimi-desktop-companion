@@ -45,6 +45,10 @@ export type Desk = {
   voiceRead(): Promise<Uint8Array>;
   /** macOS asks once for the microphone; false if you said no. */
   micAccess(): Promise<boolean>;
+  /** Your spoken sentence (a base64 16 kHz WAV) to Cloudflare's Whisper, with your saved key (main process only). */
+  cloudTranscribe(wavBase64: string): Promise<string>;
+  /** One chat call to her Cloudflare brain (Workers AI), with your saved key; returns the model's `result`. */
+  cloudChat(input: object): Promise<unknown>;
   onVoiceProgress: On<number>;
   /** Tap-to-talk shortcut or tray "Talk to her (voice)". */
   onListenOnce: On<void>;
@@ -65,7 +69,8 @@ const stub: Desk = {
   setClickable: () => {}, focus: () => {}, release: () => {}, showNow: () => {}, onQuiet: none,
   act: async () => ({ ok: false, error: "i can't do that in a browser" }), allow: () => {},
   voiceStatus: async () => ({ ready: false }), voiceDownload: async () => ({ ok: false, error: 'no main process' }),
-  voiceRead: async () => new Uint8Array(), micAccess: async () => false, onVoiceProgress: none, onListenOnce: none, onHidden: none,
+  voiceRead: async () => new Uint8Array(), micAccess: async () => false, cloudTranscribe: async () => { throw new Error('no main process'); },
+  cloudChat: async () => { throw new Error('no main process'); }, onVoiceProgress: none, onListenOnce: none, onHidden: none,
   ollama: async () => ({ error: 'ollama-unreachable' }), // a plain browser has no main process to ask
   ollamaStatus: async () => ({ running: false, hasModel: false }),
   memoryLoad: async () => null, memorySave: () => {}, onMemoryWiped: none,

@@ -34,6 +34,8 @@ contextBridge.exposeInMainWorld('desk', {
   voiceDownload: () => ipcRenderer.invoke('mimi:voice-download'),
   voiceRead: () => ipcRenderer.invoke('mimi:voice-read'),
   micAccess: () => ipcRenderer.invoke('mimi:mic-access'),
+  cloudTranscribe: (wavBase64) => ipcRenderer.invoke('mimi:cf-transcribe', wavBase64),
+  cloudChat: (input) => ipcRenderer.invoke('mimi:cf-chat', input),
   onVoiceProgress: listen('voice-progress'),
   onListenOnce: listen('listen-once'),
   onHidden: listen('hidden'),

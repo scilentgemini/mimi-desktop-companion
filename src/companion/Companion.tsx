@@ -6,10 +6,11 @@ import { useMimi } from '../mimi/useMimi';
 import { onReturn, onTheHour } from '../brain/moments';
 import { moodWord } from '../brain/behaviour';
 import type { BodyAct, Engine, Reply } from '../brain/engine';
-import { OllamaEngine, TinyEngine } from '../brain/engines';
+import { CloudflareEngine, OllamaEngine, TinyEngine } from '../brain/engines';
 import { Memory, type Kept } from '../brain/memory';
 import { looksLikeKeeping } from '../brain/keeper';
-import { askLine, doingLine, permissionKey, quickCommand, siteUrl, type Action } from '../brain/actions';
+import { askedFor, askLine, doingLine, permissionKey, quickCommand, siteUrl, type Action } from '../brain/actions';
+import { answerClock } from '../brain/moments';
 import { goodMoment, pickTopic } from '../brain/initiative';
 import { answerWhatImDoing, appNote, asksWhatImDoing, isQuietApp, kindOf, type CurrentApp } from '../brain/apps';
 import type { Turn } from '../brain/engine';
@@ -19,7 +20,21 @@ import { Life, type Thought } from './life';
 import { DEFAULT_SETTINGS, IMPULSE, REPLY_TEMP, SIZE_PX, SPEED, type Settings } from './settings';
 import { useReplyBrain } from './useReplyBrain';
 import { Ears, type EarState } from './ears';
-import { transcribe } from './whisper';
+import { loadWhisper, transcribe } from './whisper';
+
+/** 16 kHz mono float audio → a 16-bit WAV, base64 (what Cloudflare's Whisper accepts). */
+function wavBase64(audio: Float32Array): string {
+  const b = new DataView(new ArrayBuffer(44 + audio.length * 2));
+  const str = (at: number, t: string) => { for (let i = 0; i < t.length; i++) b.setUint8(at + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); b.setUint32(4, 36 + audio.length * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 16000, true);
+  b.setUint32(28, 32000, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); str(36, 'data'); b.setUint32(40, audio.length * 2, true);
+  for (let i = 0; i < audio.length; i++) b.setInt16(44 + i * 2, Math.max(-1, Math.min(1, audio[i])) * 0x7fff, true);
+  const bytes = new Uint8Array(b.buffer);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
 
 // Mimi's desktop body. The window covers the whole screen but is see-through and click-through; only she
 // (and her speech bubble) catch the mouse. Same mind, ears and chat-brain as the website (useMimi, useReplyBrain);
@@ -55,6 +70,16 @@ function startPos(): [number, number] {
 }
 
 const inside = (r: DOMRect, x: number, y: number, m = 6) => x >= r.left - m && x <= r.right + m && y >= r.top - m && y <= r.bottom + m;
+
+/** Why her picked brain couldn't answer, in a few words for the note under the chat. */
+function unreachable(e: unknown): string {
+  const why = String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  if (/no Cloudflare key/i.test(why)) return 'no Cloudflare key saved: Tray → Brain → Cloudflare key…';
+  if (/refused/i.test(why)) return 'Cloudflare refused the key';
+  if (/fetch failed|timeout|aborted|ENOTFOUND|network/i.test(why)) return "Cloudflare couldn't be reached";
+  if (/ollama/i.test(why)) return 'local model not running';
+  return why.slice(0, 80);
+}
 
 export function Companion() {
   const mimi = useMimi();
@@ -149,7 +174,25 @@ export function Companion() {
       else act.current.say("hmm? i didn't catch that.", { force: true });
     },
     muted: () => !!window.speechSynthesis?.speaking, // never hear herself
+    // Your sentence → text, with the engine you chose (Tray → Hearing). Throwing means "use Vosk's text".
+    transcribe: async (audio) => {
+      const how = act.current.hearing();
+      if (how === 'local') return transcribe(audio, act.current.whisperProgress);
+      if (how === 'cloudflare') {
+        try {
+          return await desk.cloudTranscribe(wavBase64(audio));
+        } catch (e) {
+          setBrainNote(`cloudflare didn't answer (${e instanceof Error ? e.message.replace(/^Error invoking remote method[^:]*: (Error: )?/, '') : e}), so basic hearing was used`);
+          throw e;
+        }
+      }
+      throw new Error('basic hearing'); // Vosk's own text
+    },
   }), []);
+  /** Local Whisper's one-time download (~75 MB), shown in her bubble. */
+  const whisperProgress = (pct: number) => { if (pct < 100) say(`getting better ears… ${pct}%`, { sticky: true, force: true }); };
+  /** Load local Whisper ahead of the first sentence, so that one isn't slow. */
+  const warmHearing = () => { if (s.settings.hearing === 'local') loadWhisper(whisperProgress).catch(() => {}); };
   /** Before the first use: microphone permission. Problems are said once, then she stops trying. */
   const earsAllowed = async () => {
     if (s.earsBlocked) return false;
@@ -169,6 +212,7 @@ export function Companion() {
   const listen = async () => {
     window.speechSynthesis?.cancel();
     if (!(await earsAllowed())) return;
+    warmHearing();
     ears.listenOnce().catch(earsFailed);
   };
   // An action waiting for your yes (first time opening an app or website). In a ref too, for send().
@@ -176,11 +220,13 @@ export function Companion() {
   const [confirming, setConfirming] = useState<Pending | null>(null);
   const pending = useRef<Pending | null>(null);
   const ask = (p: Pending | null) => { pending.current = p; setConfirming(p); };
-  // Her engines (src/brain/engines.ts): a local model through Ollama, and her own tiny chat-brain as the fallback.
+  // Her engines (src/brain/engines.ts): a local model through Ollama, a bigger one on Cloudflare with your own key,
+  // and her own tiny chat-brain as the fallback when either can't be reached.
   const engines = useMemo(() => {
     const temp = () => REPLY_TEMP[s.settings.replies];
     return {
       local: new OllamaEngine(() => s.settings.localModel, (body) => desk.ollama(body), () => temp() + 0.2),
+      cloudflare: new CloudflareEngine((input) => desk.cloudChat(input), () => temp() + 0.2),
       tiny: new TinyEngine(() => brain.ref.current, temp, () => tf.nextFrame()),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -235,6 +281,20 @@ export function Companion() {
   };
 
   /** Answer with a line she already knows (actions, "what am i doing?"): typed out, spoken, kept in the chat. */
+  /**
+   * A reply given while her chat isn't open (you spoke, or the chat was closed meanwhile): it fades on its own
+   * once there's been time to read it. With the chat open it stays: that bubble is your conversation.
+   */
+  const fadeLater = (text: string) => {
+    clearTimeout(sayTimer.current);
+    sayTimer.current = window.setTimeout(() => {
+      if (latest.current.chatOpen || pending.current) return; // you opened the chat, or she's asking yes/no
+      setSaid('');
+      setYouSaid('');
+      herLine.current = '';
+    }, 4000 + text.length * 60);
+  };
+
   const answerDirectly = async (id: number, message: string | null, text: string) => {
     speak(text);
     for (let i = 1; i <= text.length; i++) {
@@ -244,6 +304,7 @@ export function Companion() {
     }
     const turns = message ? [{ who: 'you' as const, text: message }] : [];
     history.current = [...history.current, ...turns, { who: 'mimi' as const, text }].slice(-8);
+    if (!latest.current.chatOpen) fadeLater(text);
     lastChatAt.current = Date.now();
     setReplying(false);
     mimi.setBusy('reply', false);
@@ -333,7 +394,7 @@ export function Companion() {
   const closeChat = (giveBack = true) => {
     setChatOpen(false);
     setDraft('');
-    if (!replying) sayTimer.current = window.setTimeout(() => setSaid(''), 2500);
+    if (!replying) sayTimer.current = window.setTimeout(() => { setSaid(''); setYouSaid(''); }, 2500);
     if (giveBack) desk.release(); // keyboard back to the app you were in
   };
 
@@ -346,6 +407,7 @@ export function Companion() {
   const sendText = async (message: string, spoken = false) => {
     if (!message || replying) return;
     setYouSaid(spoken ? message : '');
+    clearTimeout(sayTimer.current); // a new message: whatever was about to fade is replaced anyway
     const id = ++talkRef.current;
     // Ears + mood + body react at once, exactly like on the website; then her brain answers.
     const h = mimi.hear(message);
@@ -367,12 +429,19 @@ export function Companion() {
     // Fixed commands ("pause", "skip this song", "louder", battery): code, instant, no model needed.
     const quick = quickCommand(message);
     if (quick) return doAction(id, message, quick);
+    // "what time is it?" / "what's the date?": her computer's clock, answered directly (moments.ts answerClock).
+    const clock = answerClock(message);
+    if (clock) {
+      stageRef.current?.react('nod', true);
+      return answerDirectly(id, message, clock);
+    }
     // "what am i doing?" with a known app: a plain fact, answered directly (see apps.ts asksWhatImDoing).
     if (s.app && asksWhatImDoing(message)) {
       stageRef.current?.react('nod', true);
       return answerDirectly(id, message, answerWhatImDoing(s.app, message));
     }
-    const picked: Engine = s.settings.brain === 'local' ? engines.local : engines.tiny;
+    const picked: Engine = engines[s.settings.brain] ?? engines.tiny;
+    let whyNot = ''; // why the brain you picked couldn't answer, for the note under the chat
     await memoryReady.current; // her memory must be loaded before she keeps (or reads) anything
     // 1. Anything worth keeping? (name, facts, reminder, note, to-do…) Done before she answers, so her reply only
     //    confirms what was really saved. Engines that can't (her tiny brain) keep nothing.
@@ -386,16 +455,19 @@ export function Companion() {
           keptItems = memory.apply(found, new Date(), message);
           if (keptItems.length) saveMemory();
           action = found.action ?? null; // "open figma", "search for …": her hands, below
+          // Only what you actually asked for (actions.ts askedFor): "what time is it?" is not a battery check.
+          if (action && !askedFor(action, message)) action = null;
         }
-      } catch {
-        couldKeep = false; // local model not running: she'll answer with her own brain below, and keep nothing
+      } catch (e) {
+        couldKeep = false; // her model can't be reached: she'll answer with her own brain below, and keep nothing
+        whyNot = unreachable(e);
       }
     }
     // Asked to remember / remind / note something, but nothing could be kept: say so, don't pretend.
     const cantKeepNote = !couldKeep && looksLikeKeeping(message)
-      ? s.settings.brain === 'local'
-        ? "nothing was saved: the local model isn't running (her little brain can't keep reminders or notes)"
-        : 'nothing was saved: her little brain can\'t keep reminders or notes. Tray → Brain → Local model'
+      ? picked !== engines.tiny
+        ? `nothing was saved: ${whyNot || 'her brain couldn\'t be reached'} (her little brain can't keep reminders or notes)`
+        : 'nothing was saved: her little brain can\'t keep reminders or notes. Tray → Brain → Local model or Cloudflare'
       : '';
     if (id !== talkRef.current) return;
     // A command: she does it (or asks first) and says so; no chatty model reply needed. Anything kept from the
@@ -414,10 +486,10 @@ export function Companion() {
     try {
       try {
         reply = await picked.reply(req);
-      } catch {
+      } catch (e) {
         if (picked === engines.tiny) throw new Error('no brain');
-        reply = await engines.tiny.reply(req); // local model unavailable: her own brain answers instead
-        if (id === talkRef.current) setBrainNote('her own little brain (local model not running)');
+        reply = await engines.tiny.reply(req); // her model can't be reached: her own brain answers instead
+        if (id === talkRef.current) setBrainNote(`her own little brain (${unreachable(e)})`);
       }
       if (id !== talkRef.current) return;
       mimi.setBusy('reply', false);
@@ -432,8 +504,8 @@ export function Companion() {
         return;
       }
       speak(text);
-      if (reply.engine === engines.local.name) {
-        for (let i = 1; i <= text.length; i++) { // the local model answers all at once: she types it out
+      if (reply.engine !== engines.tiny.name) {
+        for (let i = 1; i <= text.length; i++) { // a model answers all at once: she types it out
           if (id !== talkRef.current) return;
           setSaid(text.slice(0, i));
           await new Promise((r) => setTimeout(r, TYPE_MS));
@@ -441,6 +513,7 @@ export function Companion() {
       }
       setSaid(text);
       history.current = [...history.current, { who: 'you' as const, text: message }, { who: 'mimi' as const, text }].slice(-8);
+      if (!latest.current.chatOpen) fadeLater(text);
       lastChatAt.current = Date.now();
     } catch {
       if (id === talkRef.current) setSaid('…my brain is still waking up. try again in a moment?');
@@ -519,12 +592,13 @@ export function Companion() {
     s.starting = true;
     const topic = pickTopic(memory, new Date(), s.app);
     let line = topic.fallback;
-    if (s.settings.brain === 'local') {
+    const talker: Engine | undefined = engines[s.settings.brain];
+    if (talker?.opener) {
       try {
-        const r = await engines.local.opener({ topic: topic.topic, state: innerState(), memory: memory.promptNote(), history: history.current });
+        const r = await talker.opener({ topic: topic.topic, state: innerState(), memory: memory.promptNote(), history: history.current });
         if (r.text && r.text !== '…') line = r.text;
       } catch {
-        // no local model: her fixed line is fine
+        // her model can't be reached: her fixed line is fine
       }
     }
     s.starting = false;
@@ -595,11 +669,12 @@ export function Companion() {
     // download) also uses the ears, and checking the state switched them off mid-sentence.
     if (want === ears.wakeWanted) return;
     if (want && !(await earsAllowed())) return;
+    if (want) warmHearing();
     ears.setWake(want).catch(earsFailed);
   };
 
-  const act = useRef({ summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars });
-  act.current = { summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars };
+  const act = useRef({ summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing });
+  act.current = { summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing };
   const latest = useRef({ chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice });
   latest.current = { chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice };
 
@@ -720,7 +795,7 @@ export function Companion() {
     const esc = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (latest.current.chatOpen) act.current.closeChat();
-      else { setSaid(''); herLine.current = ''; } // dismiss a reminder or something she said
+      else { setSaid(''); setYouSaid(''); herLine.current = ''; } // dismiss a reminder or something she said
     };
     window.addEventListener('keydown', esc);
     const offs = [
@@ -862,7 +937,7 @@ export function Companion() {
     }
   };
 
-  const visible = chatOpen || !!said || replying || earState === 'listening' || earState === 'loading';
+  const visible = chatOpen || !!said || replying || earState === 'listening' || earState === 'loading' || earState === 'transcribing';
   return (
     <>
       <div ref={bodyRef} className="mimi-body" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
@@ -878,6 +953,7 @@ export function Companion() {
       >
         {earState === 'loading' && !said && <p className="hint thinking">getting my ears ready…</p>}
         {earState === 'listening' && <p className="hint listening">listening… {hearing && <b>{hearing}</b>}</p>}
+        {earState === 'transcribing' && <p className="hint thinking">…</p>}
         {youSaid && earState !== 'listening' && <p className="hint you-said">you said: “{youSaid}”</p>}
         {(said || replying) && (
           <p className="said">
