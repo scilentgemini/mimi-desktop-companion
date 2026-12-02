@@ -201,6 +201,7 @@ export function Companion() {
     for (const a of acts) {
       if ('clip' in a) st?.react(a.clip, true);
       else if ('express' in a) st?.express(a.express, 1800);
+      else if (s.settings.stayPut) continue; // "stay put": her brain may gesture, but she doesn't fly off
       else if (a.move === 'come_closer') { obey(10_000); flight.goTo(...besideCursor(), 520 * s.speed); }
       else if (a.move === 'give_space') {
         obey(10_000);
@@ -236,7 +237,7 @@ export function Companion() {
     mimi.notice({ type: 'returned', awayMs }); // her mind: happier, awake, a wave or a hop
     life.feel('returned');
     obey(8_000);
-    flight.goTo(...besideCursor(), 520 * s.speed);
+    if (!s.settings.stayPut) flight.goTo(...besideCursor(), 520 * s.speed); // staying put: she waves from her spot
     const line = onReturn(awayMs);
     if (line) say(line);
   };
@@ -276,6 +277,9 @@ export function Companion() {
     showThoughts.current = next.showThoughts;
     if (!next.showThoughts) setThoughts(null);
     if (next.size !== was.size) stageRef.current?.react('ear_wiggle'); // she notices she changed size
+    // "Stay put" switched on mid-trip: she stops right there instead of finishing her own journey
+    // (a trip you asked for, like "Call her over", still finishes).
+    if (next.stayPut && !was.stayPut && flight.mode === 'fly' && Date.now() >= s.orderedUntil) flight.goTo(flight.x, flight.y);
   };
 
   // The latest versions of the handlers above, for listeners set up once.
@@ -346,7 +350,7 @@ export function Companion() {
       if (fps === 0 || now - last < 1000 / fps - 2) return;
       const SIZE = s.size;
       const asleep = latest.current.mood?.asleep ?? false;
-      const f = flight.step((now - last) / 1000, asleep);
+      const f = flight.step((now - last) / 1000, asleep); // she keeps her float even when staying put
       last = now;
       const body = bodyRef.current;
       // Pixel art glides smoothly but always lands on a whole screen pixel: placed between two, the sprite would be

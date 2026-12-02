@@ -69,6 +69,7 @@ export class Life {
       this.current = null;
       if (this.napping) return null;
       this.napping = true;
+      if (s.stayPut) return null; // staying put: she dozes off right where she is
       return { go: { x: w - pad - 20, y: h - pad - 10, speed: 120 } }; // her nap corner
     }
     this.napping = false;

@@ -37,6 +37,7 @@ export class Flight {
   private speed = 300; // cruise speed for the current trip (px/s)
   private hold = { x: 0, y: 0 };
   private t = Math.random() * 10; // bob phase
+  private bobAmp = 4; // current bob height (px), eased toward its target so starting/stopping never jumps
   private bounds = { w: 800, h: 600, pad: 80 };
   private lean = 0;
   private tip = 0;
@@ -142,7 +143,9 @@ export class Flight {
 
     // Hover bob: slow sine, smaller and slower while she sleeps. Held, she doesn't bob (your hand holds her).
     this.t += dt * (asleep ? 0.55 : 1);
-    const bob = this.mode === 'held' ? 0 : Math.sin(this.t * 2.1) * (asleep ? 2 : 4);
+    const ampTarget = this.mode === 'held' ? 0 : asleep ? 2 : 4;
+    this.bobAmp += (ampTarget - this.bobAmp) * (1 - Math.exp(-2.5 * dt)); // ~1 s to settle or start again
+    const bob = Math.sin(this.t * 2.1) * this.bobAmp;
 
     return { x: this.x, y: this.y, bob, lean: this.lean, tip: this.tip, spin: this.spin, vx: this.vx, vy: this.vy, mode: this.mode, landed };
   }

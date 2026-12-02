@@ -81,20 +81,25 @@ export class Wants {
     for (const [k, v] of Object.entries(SATISFIES[a]) as [Drive, number][]) this.drives[k] = clamp(this.drives[k] + v);
   }
 
-  /** How much each action appeals right now (roughly 0..1). */
+  /**
+   * How much each action appeals right now (roughly 0..1). Actions she *can't* do right now (moving while you've
+   * told her to stay put, coming over when you're not there) are -Infinity, not 0: a softmax still gives a 0 some
+   * chance (it only means "less appealing"), and that let her wander off ~1 time in 10 while staying put.
+   */
   scores(c: Context): Record<Action, number> {
     const { curiosity, company, space } = this.drives;
     const e = c.mood.energy, happy = c.mood.happiness;
     const lively = 0.35 + 0.65 * e; // big moves need energy
-    const move = c.canMove ? 1 : 0;
     const here = c.present ? 1 : 0;
+    const NO = -Infinity;
     const s: Record<Action, number> = {
-      explore: curiosity * lively * (0.6 + 0.4 * c.novelty) * move,
+      explore: c.canMove ? curiosity * lively * (0.6 + 0.4 * c.novelty) : NO,
       look_around: curiosity * 0.45,
-      approach: company * lively * here * (c.near ? 0.05 : 1) * (1 - c.focus * 0.7) * move, // not while you're typing hard
+      // coming over: not while you're typing hard, and not at all when you're not there
+      approach: c.canMove && c.present ? company * lively * (c.near ? 0.05 : 1) * (1 - c.focus * 0.7) : NO,
       watch: company * 0.55 * here * (c.near ? 1 : 0.5),
       show_off: company * happy * here * (c.near ? 0.9 : 0.1) * (1 - c.focus),
-      retreat: space * 1.2 * (c.near ? 1 : 0.1) * move,
+      retreat: c.canMove ? space * 1.2 * (c.near ? 1 : 0.1) : NO,
       rest: 0.08 + (1 - e) * 0.4, // doing nothing is always an option, and it gets better as she tires
     };
     return s;

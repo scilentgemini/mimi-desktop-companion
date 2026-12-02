@@ -80,7 +80,7 @@ Click her icon in the menu bar / tray:
 | **Personality** | Predictable · Balanced · Impulsive |
 | **Replies** | Careful · Normal · Playful |
 | **Summon shortcut** | a few options, or none |
-| **Stay put** | she only moves when you move her |
+| **Stay put** | she stays in her spot (still floating gently); she only moves when you drag her or call her |
 | **Show her thoughts** | a small card with what she wants, what she's doing, and why |
 
 Also there: **Talk to Mimi**, **Call her over**, and **Goodbye, Mimi** (quit). Your choices are saved and kept
