@@ -125,6 +125,9 @@ Mimi runs entirely on your computer and sends nothing anywhere.
 - **She's in the way.** Drag her somewhere else, turn on **Stay put**, or make her **Small**.
 - **The first reply is slow.** The model loads into memory on the first message (a few seconds), then replies take
   about 3–4 seconds: she first checks whether there's something to remember, then answers.
+- **She says her memory file was damaged.** It couldn't be read (often a typo after editing it by hand), so she
+  started fresh and moved the old one to `memory.broken.json` in the same folder. Nothing in it is lost: fix the
+  typo and rename it back to `memory.json` while she's closed.
 - **She has something wrong about you** (a name, a fact). Just tell her: "my name is …", or "forget that …".
   To start over completely: Tray → Her memory → **Forget everything** (this also clears the current chat).
 

@@ -40,7 +40,8 @@ Everything else null or empty.`;
  * the form, or the local model isn't running), so she can say so instead of silently saving nothing.
  */
 export function looksLikeKeeping(message: string): boolean {
-  return /\b(remind me|reminder|remember|note (that|this|down)|write (this|that|it) down|add .+ to (my )?(list|to-?dos?)|to-?do list|my name is|call me|forget (that|about))\b|\bnote:/i.test(message);
+  // "remember that/this/to…", not any "remember": "do you remember my cat?" is a question, not a request to keep.
+  return /\b(remind me|reminder|remember (that|this|to)|note (that|this|down)|write (this|that|it) down|add .+ to (my )?(list|to-?dos?)|to-?do list|my name is|call me|forget (that|about))\b|\bnote:/i.test(message);
 }
 
 /** Make whatever came back safe to use: a model's JSON can miss fields or have the wrong types. */

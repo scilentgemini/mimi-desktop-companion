@@ -596,7 +596,12 @@ export function Companion() {
     memoryReady.current = desk.memoryLoad().then(
       (saved) => {
         const st = memoryState.current;
-        if (saved && !st.wiped) memory.mergeLoaded(saved); // "forget everything" during the load wins
+        if (saved && 'broken' in saved) {
+          // Her memory file was unreadable. If it was moved aside she starts fresh (and says so); if it couldn't
+          // be moved, she doesn't save at all this session, so the damaged file is never overwritten.
+          if (!saved.keptAs) return;
+          act.current.say(`…my memory file was damaged, so i'm starting fresh. i kept the old one as ${saved.keptAs}.`, { sticky: true });
+        } else if (saved && !st.wiped) memory.mergeLoaded(saved); // "forget everything" during the load wins
         st.loaded = true;
         if (st.saveWaiting) desk.memorySave(memory.data);
       },

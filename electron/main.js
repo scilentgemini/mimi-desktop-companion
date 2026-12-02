@@ -178,10 +178,20 @@ function watchActivity() {
 // open from the tray, and wipe with "Forget everything". The page owns the contents; this only reads and writes.
 const memoryFile = () => join(app.getPath('userData'), 'memory.json');
 ipcMain.handle('mimi:memory-load', () => {
+  if (!existsSync(memoryFile())) return null; // nothing remembered yet
   try {
     return JSON.parse(readFileSync(memoryFile(), 'utf8'));
   } catch {
-    return null; // nothing remembered yet (or an unreadable file: she starts fresh rather than crash)
+    // Unreadable (damaged, or a hand edit with a typo). She starts fresh, but the file is moved aside first:
+    // otherwise her first save would overwrite it and whatever it held would be gone for good.
+    let kept = join(app.getPath('userData'), 'memory.broken.json');
+    if (existsSync(kept)) kept = join(app.getPath('userData'), `memory.broken-${Date.now()}.json`); // never overwrite an earlier one
+    try {
+      renameSync(memoryFile(), kept);
+    } catch {
+      return { broken: true, keptAs: null }; // couldn't move it: the page must not save over it either
+    }
+    return { broken: true, keptAs: kept.split(/[\\/]/).pop() };
   }
 });
 ipcMain.on('mimi:memory-save', (_e, data) => {

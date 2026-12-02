@@ -29,7 +29,8 @@ export type Desk = {
   ollama(body: object): Promise<OllamaChatResponse>;
   ollamaStatus(): Promise<{ running: boolean; hasModel: boolean }>;
   /** Her memory file (memory.json in the app's data folder). */
-  memoryLoad(): Promise<MemoryData | null>;
+  /** null = nothing saved yet; { broken } = the file was unreadable (kept aside as `keptAs`, if it could be moved). */
+  memoryLoad(): Promise<MemoryData | { broken: true; keptAs: string | null } | null>;
   memorySave(data: MemoryData): void;
   onMemoryWiped: On<void>;
   focus(): void;
