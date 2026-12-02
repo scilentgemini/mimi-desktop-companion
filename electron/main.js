@@ -4,9 +4,9 @@
 //
 // Dev:   npm run dev          (Vite dev server + this, with hot reload of the page)
 // Built: npm run build && npm start
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, screen, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, screen, session, shell, systemPreferences, Tray } from 'electron';
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -14,6 +14,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const DEV_URL = process.env.MIMI_DEV_URL; // set by scripts/desktop.mjs
 const DIST = join(here, '..', 'dist');
 // Summon shortcuts to pick from in the tray. Every shortcut collides with *something* in some app; these collide least.
+// Tap-to-talk shortcuts: press once, then say one sentence.
+const LISTEN_KEYS = ['CommandOrControl+Shift+Enter', 'Control+Alt+Space', 'CommandOrControl+Shift+K'];
 const HOTKEYS = ['CommandOrControl+Shift+Space', 'Control+Alt+M', 'CommandOrControl+Shift+M', 'Alt+Space'];
 const OLLAMA = 'http://127.0.0.1:11434'; // a local model server (https://ollama.com), if you run one
 const CURSOR_MS = 33; // ~30 Hz: smooth enough for her eyes, far below what anyone would notice in CPU
@@ -48,6 +50,10 @@ const DEFAULTS = {
   size: 'medium', speed: 'normal', personality: 'balanced', replies: 'normal',
   stayPut: false, showThoughts: false, hotkey: HOTKEYS[0], startAtLogin: false,
   noticeApps: false, // off until you switch it on: she doesn't look at what you're doing unless you want her to
+  allowed: [], // apps and sites you've said yes to once ("app:spotify", "site:youtube.com"); she asks before others
+  speak: false, // read her replies out loud (system voice, offline)
+  listen: false, // listen for "mimi" all the time (microphone stays on); tap-to-talk works without it
+  listenHotkey: LISTEN_KEYS[0], // tap once, say one sentence
 };
 let settings = { ...DEFAULTS };
 const settingsFile = () => join(app.getPath('userData'), 'settings.json');
@@ -67,7 +73,7 @@ function setSetting(key, value) {
   } catch (e) {
     console.warn('Mimi could not save her settings:', e);
   }
-  if (key === 'hotkey') registerHotkey();
+  if (key === 'hotkey' || key === 'listenHotkey') registerHotkey();
   if (key === 'startAtLogin') app.setLoginItemSettings({ openAtLogin: value });
   if (key === 'brain' && value === 'local') warmUp();
   if (key === 'noticeApps') {
@@ -78,11 +84,18 @@ function setSetting(key, value) {
   trayMenu(); // radio marks and the shortcut shown next to "Talk to Mimi"
 }
 
+let listenKey = null; // the tap-to-talk shortcut actually registered
 function registerHotkey() {
   globalShortcut.unregisterAll();
   hotkey = null;
-  if (settings.hotkey === 'off') return;
-  if (globalShortcut.register(settings.hotkey, summon)) hotkey = settings.hotkey;
+  listenKey = null;
+  if (settings.hotkey !== 'off' && globalShortcut.register(settings.hotkey, summon)) hotkey = settings.hotkey;
+  if (settings.listenHotkey !== 'off' && settings.listenHotkey !== settings.hotkey
+    && globalShortcut.register(settings.listenHotkey, listenNow)) listenKey = settings.listenHotkey;
+}
+function listenNow() {
+  if (hiddenUntil) setHidden(false); // asking her something ends a hide
+  send('listen-once');
 }
 
 /** 'CommandOrControl+Shift+Space' → '⌘⇧Space' on a Mac, 'Ctrl+Shift+Space' elsewhere. */
@@ -126,6 +139,7 @@ function createWindow() {
     send('screen', bounds());
     send('settings', settings); // also after a dev reload, so she keeps your choices
     send('quiet', quietUntil);
+    send('hidden', !!hiddenUntil);
   });
   win.on('blur', () => send('blur'));
   win.on('closed', () => { win = null; });
@@ -360,6 +374,130 @@ function stopWatchingApps() {
 
 // --- Page → OS ------------------------------------------------------------------------------------------------
 ipcMain.on('mimi:clickable', (_e, on) => win?.setIgnoreMouseEvents(!on, { forward: true }));
+// --- Her hands: the few things she may do on your computer (src/brain/actions.ts) ---------------------------------
+// Checked again here, whatever the page sends: only these types, only plain app names and http(s) addresses, and
+// nothing goes through a shell where it can be avoided. Every action is written to actions.log (tray → Her memory).
+const ACTIONS = new Set(['open_app', 'open_website', 'web_search', 'play_pause', 'next_track', 'previous_track', 'volume_up', 'volume_down', 'mute']);
+const SAFE_APP = /^[\p{L}\p{N} ._+&'()-]{1,60}$/u; // a name like "Visual Studio Code", never a path or a command
+const actionLog = () => join(app.getPath('userData'), 'actions.log');
+const run = (file, args) => new Promise((res) => execFile(file, args, { timeout: 8000, windowsHide: true }, (err, out) => res(err ? { error: err } : { out: String(out).trim() })));
+const osa = (script) => run('/usr/bin/osascript', ['-e', script]);
+// Windows: media and volume are the keyboard's media keys, pressed by a tiny PowerShell snippet (no user input in it).
+const winKey = (vk, times = 1) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+  `$k = Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, UIntPtr e);' -Name K -Namespace W -PassThru; 1..${times} | % { $k::keybd_event(${vk},0,0,[UIntPtr]::Zero); $k::keybd_event(${vk},0,2,[UIntPtr]::Zero) }`]);
+// Which music app is running (a plain process check: naming an app in AppleScript fails to even compile when it
+// isn't installed, which made "skip" blame permissions when there simply was no Spotify).
+const macPlayer = async () => {
+  for (const name of ['Spotify', 'Music']) if (!(await run('/usr/bin/pgrep', ['-x', name])).error) return name;
+  return null;
+};
+
+async function act(a) {
+  if (!a || !ACTIONS.has(a.type)) return { ok: false, error: 'not something i can do' };
+  const mac = process.platform === 'darwin', win32 = process.platform === 'win32';
+  switch (a.type) {
+    case 'open_app': {
+      const name = String(a.target ?? '').trim();
+      if (!SAFE_APP.test(name)) return { ok: false, error: 'that app name looks odd' };
+      if (mac) { const r = await run('/usr/bin/open', ['-a', name]); return r.error ? { ok: false, error: `i couldn't find an app called "${name}"` } : { ok: true }; }
+      if (win32 && /^[\w .-]+$/.test(name)) { const r = await run('cmd.exe', ['/c', 'start', '""', name]); return r.error ? { ok: false, error: `i couldn't open "${name}"` } : { ok: true }; }
+      return { ok: false, error: "i can't open apps on this system yet" };
+    }
+    case 'open_website':
+    case 'web_search': {
+      let url;
+      try { url = new URL(String(a.url ?? '')); } catch { return { ok: false, error: "that address doesn't look right" }; }
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return { ok: false, error: 'only web addresses' };
+      await shell.openExternal(url.toString());
+      return { ok: true };
+    }
+    case 'play_pause': case 'next_track': case 'previous_track': {
+      if (mac) {
+        const player = await macPlayer();
+        if (!player) return { ok: false, error: "i don't see Spotify or Music open" };
+        const cmd = { play_pause: 'playpause', next_track: 'next track', previous_track: 'previous track' }[a.type];
+        const r = await osa(`tell application "${player}" to ${cmd}`); // player is one of two fixed names
+        if (r.error) return { ok: false, error: `${player} didn't let me (System Settings → Privacy & Security → Automation)` };
+        return { ok: true, info: player };
+      }
+      if (win32) { const r = await winKey({ play_pause: '0xB3', next_track: '0xB0', previous_track: '0xB1' }[a.type]); return r.error ? { ok: false, error: "that didn't work" } : { ok: true }; }
+      return { ok: false, error: "i can't control music on this system yet" };
+    }
+    case 'volume_up': case 'volume_down': case 'mute': {
+      if (mac) {
+        const script = a.type === 'mute'
+          ? 'set m to output muted of (get volume settings)\nset volume output muted (not m)\nreturn (not m) as text'
+          : `set v to output volume of (get volume settings)\nset volume output volume (v ${a.type === 'volume_up' ? '+' : '-'} 12)\nreturn (output volume of (get volume settings)) as text`;
+        const r = await osa(script);
+        return r.error ? { ok: false, error: "that didn't work" } : { ok: true, info: r.out };
+      }
+      if (win32) { const r = await winKey({ volume_up: '0xAF', volume_down: '0xAE', mute: '0xAD' }[a.type], a.type === 'mute' ? 1 : 5); return r.error ? { ok: false, error: "that didn't work" } : { ok: true }; }
+      return { ok: false, error: "i can't change the volume on this system yet" };
+    }
+  }
+  return { ok: false, error: 'not something i can do' };
+}
+ipcMain.handle('mimi:act', async (_e, a) => {
+  const result = await act(a).catch((e) => ({ ok: false, error: String(e?.message ?? e) }));
+  try {
+    appendFileSync(actionLog(), `${new Date().toISOString()}  ${a?.type ?? '?'}${a?.target ? ` "${a.target}"` : ''}  ${result.ok ? 'done' : `failed: ${result.error}`}\n`);
+  } catch { /* the log is a courtesy; never block the action on it */ }
+  return result;
+});
+// "Yes, open it": remembered, so she doesn't ask about that app or site again.
+ipcMain.on('mimi:allow', (_e, key) => {
+  if (typeof key !== 'string' || !/^(app|site):[^\n]{1,80}$/.test(key) || settings.allowed.includes(key)) return;
+  setSetting('allowed', [...settings.allowed, key]);
+});
+
+// --- Her ears: offline speech recognition (Vosk) --------------------------------------------------------------
+// The model (~40 MB, English) is downloaded once, from the Vosk project itself, when you first use voice: the
+// official .zip, repacked here as the .tar.gz that vosk-browser loads (system tools: ditto/tar on a Mac, tar.exe on
+// Windows 10+). It lives in her data folder; the page gets the bytes over IPC, so no server or web origin is involved.
+// Nothing she hears is saved or sent anywhere: recognition runs in her page.
+const VOICE_MODEL = { name: 'vosk-model-small-en-us-0.15', url: 'https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip' };
+const voiceDir = () => join(app.getPath('userData'), 'voice');
+const voiceModel = () => join(voiceDir(), 'model.tar.gz');
+ipcMain.handle('mimi:voice-status', () => ({ ready: existsSync(voiceModel()) }));
+ipcMain.handle('mimi:voice-read', () => readFileSync(voiceModel()));
+let downloading = null;
+ipcMain.handle('mimi:voice-download', () => (downloading ??= downloadVoiceModel().finally(() => { downloading = null; })));
+async function downloadVoiceModel() {
+  if (existsSync(voiceModel())) return { ok: true };
+  const dir = voiceDir(), zip = join(dir, 'model.zip'), work = join(dir, 'unpack');
+  try {
+    mkdirSync(dir, { recursive: true });
+    rmSync(work, { recursive: true, force: true });
+    const res = await net.fetch(VOICE_MODEL.url);
+    if (!res.ok || !res.body) throw new Error(`download failed (${res.status})`);
+    const total = Number(res.headers.get('content-length')) || 0;
+    const out = createWriteStream(zip);
+    let got = 0, lastPct = -1;
+    for await (const chunk of res.body) {
+      out.write(chunk);
+      got += chunk.length;
+      const pct = total ? Math.floor((got / total) * 100) : 0;
+      if (pct !== lastPct) { lastPct = pct; send('voice-progress', pct); }
+    }
+    await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
+    mkdirSync(work);
+    const unzip = process.platform === 'darwin' ? await run('/usr/bin/ditto', ['-x', '-k', zip, work]) : await run('tar', ['-xf', zip, '-C', work]);
+    if (unzip.error) throw new Error('could not unpack the model');
+    renameSync(join(work, VOICE_MODEL.name), join(work, 'model')); // vosk-browser expects a folder called "model"
+    const pack = await run('tar', ['-czf', `${voiceModel()}.tmp`, '-C', work, 'model']);
+    if (pack.error) throw new Error('could not repack the model');
+    renameSync(`${voiceModel()}.tmp`, voiceModel());
+    return { ok: true, mb: Math.round(statSync(voiceModel()).size / 1e6) };
+  } catch (e) {
+    return { ok: false, error: String(e?.message ?? e) };
+  } finally {
+    rmSync(zip, { force: true });
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+// macOS asks once ("Mimi would like to access the microphone"); the answer lives in System Settings.
+ipcMain.handle('mimi:mic-access', async () => (process.platform === 'darwin' ? systemPreferences.askForMediaAccess('microphone') : true));
+
 // --- Quiet / hide for an hour (tray) --------------------------------------------------------------------------
 // For calls, screen sharing and presenting: things she can't detect on her own (a call in a browser looks like
 // browsing). Kept here, not in settings: an hour-long pause shouldn't survive a restart.
@@ -386,6 +524,7 @@ function setHidden(on) {
   } else {
     win?.showInactive(); // back without stealing focus from what you're doing
   }
+  send('hidden', !!on); // her ears stop listening while she's hidden
   trayMenu();
 }
 ipcMain.on('mimi:show-now', () => { if (hiddenUntil) setHidden(false); }); // a reminder is due
@@ -456,6 +595,7 @@ function trayMenu() {
   tray.setContextMenu(lastMenu = Menu.buildFromTemplate([
     { label: 'Talk to Mimi', accelerator: hotkey ?? undefined, registerAccelerator: false, click: summon },
     { label: 'Call her over', click: callOver },
+    { label: 'Talk to her (voice)', accelerator: listenKey ?? undefined, registerAccelerator: false, click: listenNow },
     quietUntil
       ? { label: `Quiet until ${until(quietUntil)} · end now`, click: () => setQuiet(false) }
       : { label: 'Quiet for 1 hour', click: () => setQuiet(true) },
@@ -481,10 +621,23 @@ function trayMenu() {
       label: 'Her memory',
       submenu: [
         { label: 'Open her memory file', click: openMemoryFile },
+        { label: 'Open her action log', click: () => { if (!existsSync(actionLog())) writeFileSync(actionLog(), ''); shell.openPath(actionLog()); } },
         { label: 'Forget everything…', click: forgetEverything },
+        { type: 'separator' },
+        { label: `Forget apps & sites she may open (${settings.allowed.length})`, enabled: settings.allowed.length > 0, click: () => setSetting('allowed', []) },
       ],
     },
     { label: 'Stay put', type: 'checkbox', checked: settings.stayPut, click: (i) => setSetting('stayPut', i.checked) },
+    { label: 'Speak her replies', type: 'checkbox', checked: settings.speak, click: (i) => setSetting('speak', i.checked) },
+    { label: `Listen for "mimi"`, type: 'checkbox', checked: settings.listen, click: (i) => setSetting('listen', i.checked) },
+    {
+      label: 'Talk shortcut',
+      submenu: [
+        ...LISTEN_KEYS.map((k) => ({ label: keyLabel(k), type: 'radio', checked: settings.listenHotkey === k, click: () => setSetting('listenHotkey', k) })),
+        { label: 'None', type: 'radio', checked: settings.listenHotkey === 'off', click: () => setSetting('listenHotkey', 'off') },
+        ...(settings.listenHotkey !== 'off' && !listenKey ? [{ type: 'separator' }, { label: 'That one is taken by another app', enabled: false }] : []),
+      ],
+    },
     { label: "Notice which app I'm using", type: 'checkbox', checked: settings.noticeApps, click: (i) => setSetting('noticeApps', i.checked) },
     { label: 'Show her thoughts', type: 'checkbox', checked: settings.showThoughts, click: (i) => setSetting('showThoughts', i.checked) },
     // Only for the installed app: in dev it would register the bare Electron binary to start at login.
@@ -505,6 +658,10 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(file).href);
   });
   if (process.platform === 'darwin') app.dock?.hide(); // a companion, not an app you switch to
+  // Her page may use the microphone (her ears) and nothing else: no camera, no screen capture, no other permission.
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, done, details) =>
+    done(permission === 'media' && (details.mediaTypes ?? []).every((t) => t === 'audio')));
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === 'media');
   loadSettings();
   createWindow();
   watchCursor();

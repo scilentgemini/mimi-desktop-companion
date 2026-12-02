@@ -6,6 +6,7 @@ type On<T> = (fn: (data: T) => void) => Off;
 import type { Settings } from './settings';
 import type { OllamaChatResponse } from '../brain/engines';
 import type { MemoryData } from '../brain/memory';
+import type { Action } from '../brain/actions';
 
 export type Activity = { idle: number; focus: number };
 
@@ -34,6 +35,21 @@ export type Desk = {
   memorySave(data: MemoryData): void;
   onMemoryWiped: On<void>;
   focus(): void;
+  /** Do one of her allowed actions (main checks it again). `url` for websites and searches. */
+  act(action: Action & { url?: string }): Promise<{ ok: boolean; error?: string; info?: string }>;
+  /** You said yes to opening this app/site: she won't ask again ("app:spotify", "site:youtube.com"). */
+  allow(key: string): void;
+  /** Her ears' speech model: downloaded once (~40 MB), then read from her data folder. */
+  voiceStatus(): Promise<{ ready: boolean }>;
+  voiceDownload(): Promise<{ ok: boolean; error?: string; mb?: number }>;
+  voiceRead(): Promise<Uint8Array>;
+  /** macOS asks once for the microphone; false if you said no. */
+  micAccess(): Promise<boolean>;
+  onVoiceProgress: On<number>;
+  /** Tap-to-talk shortcut or tray "Talk to her (voice)". */
+  onListenOnce: On<void>;
+  /** "Hide for 1 hour" started (true) or ended (false). */
+  onHidden: On<boolean>;
   /** Bring her back if she's hidden ("Hide for 1 hour"): a reminder is due. */
   showNow(): void;
   /** "Quiet for 1 hour": the time it ends (ms), or 0 when not quiet. */
@@ -47,6 +63,9 @@ const stub: Desk = {
   onScreen: none, onCursor: none, onActivity: none, onAway: none, onBack: none,
   onSummon: none, onCome: none, onBlur: none, onSettings: none, onApp: none, appNow: async () => null,
   setClickable: () => {}, focus: () => {}, release: () => {}, showNow: () => {}, onQuiet: none,
+  act: async () => ({ ok: false, error: "i can't do that in a browser" }), allow: () => {},
+  voiceStatus: async () => ({ ready: false }), voiceDownload: async () => ({ ok: false, error: 'no main process' }),
+  voiceRead: async () => new Uint8Array(), micAccess: async () => false, onVoiceProgress: none, onListenOnce: none, onHidden: none,
   ollama: async () => ({ error: 'ollama-unreachable' }), // a plain browser has no main process to ask
   ollamaStatus: async () => ({ running: false, hasModel: false }),
   memoryLoad: async () => null, memorySave: () => {}, onMemoryWiped: none,

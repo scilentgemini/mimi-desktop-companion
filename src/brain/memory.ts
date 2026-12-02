@@ -1,4 +1,5 @@
 import { parseWhen, sayWhen } from './when';
+import type { Action } from './actions';
 
 // What Mimi remembers about the person she lives with: their name, things they've told her, notes, to-dos and
 // reminders. Plain data, saved by the body wherever it keeps things (the desktop: a memory.json the person can open
@@ -25,6 +26,8 @@ export type Extracted = {
   todo: string | null;
   done_todo: string | null;
   forget: string | null;
+  /** Something to do on the computer (actions.ts), if the message asked for it. Memory ignores it. */
+  action?: Action | null;
 };
 
 const MAX_FACTS = 200; // a long friendship, but not a diary

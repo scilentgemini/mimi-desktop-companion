@@ -9,6 +9,7 @@ import type { BodyAct, Engine, Reply } from '../brain/engine';
 import { OllamaEngine, TinyEngine } from '../brain/engines';
 import { Memory, type Kept } from '../brain/memory';
 import { looksLikeKeeping } from '../brain/keeper';
+import { askLine, doingLine, permissionKey, quickCommand, siteUrl, type Action } from '../brain/actions';
 import { goodMoment, pickTopic } from '../brain/initiative';
 import { answerWhatImDoing, appNote, asksWhatImDoing, isQuietApp, kindOf, type CurrentApp } from '../brain/apps';
 import type { Turn } from '../brain/engine';
@@ -17,6 +18,8 @@ import { Flight } from './flight';
 import { Life, type Thought } from './life';
 import { DEFAULT_SETTINGS, IMPULSE, REPLY_TEMP, SIZE_PX, SPEED, type Settings } from './settings';
 import { useReplyBrain } from './useReplyBrain';
+import { Ears, type EarState } from './ears';
+import { transcribe } from './whisper';
 
 // Mimi's desktop body. The window covers the whole screen but is see-through and click-through; only she
 // (and her speech bubble) catch the mouse. Same mind, ears and chat-brain as the website (useMimi, useReplyBrain);
@@ -67,6 +70,8 @@ export function Companion() {
     (window as unknown as { __mimi: object }).__mimi = {
       life, flight, stage: () => stageRef.current, s: () => s,
       memory: () => memory, talk: () => act.current.startTalking(), // dev: inspect her memory, make her speak first
+      ears: () => ears, // dev: ears.hearRecording(samples) tests listening without a microphone
+      whisper: (audio: Float32Array) => transcribe(audio), // dev: compare Whisper with Vosk on recordings
     };
   }
   // Per-frame / per-sense state that must not re-render React.
@@ -91,6 +96,8 @@ export function Companion() {
     starting: false, // an opener is being written
     app: null as CurrentApp | null, // the app you're in (only with "Notice which app I'm using")
     quietUntil: 0, // "Quiet for 1 hour" (tray): until when
+    hidden: false, // "Hide for 1 hour" (tray)
+    earsBlocked: false, // microphone refused or the speech model failed: stop trying until settings change
     locked: false, // screen locked / Mac asleep
     fps: 0,
     forceFps: -1, // dev measuring only (__mimi.s().forceFps = 24): pin her rate; -1 = pick it as usual
@@ -120,6 +127,55 @@ export function Companion() {
     if (st.canSave) desk.memorySave(memory.data);
   };
   const herLine = useRef(''); // a line she said by herself, so clicking her bubble can answer it
+  // --- Ears (ears.ts): "mimi" wake word and tap-to-talk, offline ---------------------------------------------
+  const [earState, setEarState] = useState<EarState>('off');
+  const [hearing, setHearing] = useState(''); // what she's hearing so far
+  const [youSaid, setYouSaid] = useState(''); // your last spoken sentence, shown above her answer
+  const ears = useMemo(() => new Ears({
+    loadModel: async () => {
+      if (!(await desk.voiceStatus()).ready) {
+        act.current.say('getting my ears ready… (a one-time 40 MB download)', { sticky: true, force: true });
+        const r = await desk.voiceDownload();
+        if (!r.ok) throw new Error(r.error ?? 'download failed');
+      }
+      const bytes = await desk.voiceRead();
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    },
+    onState: (st) => { setEarState(st); if (st !== 'listening') setHearing(''); },
+    onWake: () => { stageRef.current?.react('ear_wiggle', true); stageRef.current?.express('wide', 600); },
+    onPartial: (t) => setHearing(t),
+    onHeard: (t) => {
+      if (t) act.current.sendText(t, true);
+      else act.current.say("hmm? i didn't catch that.", { force: true });
+    },
+    muted: () => !!window.speechSynthesis?.speaking, // never hear herself
+  }), []);
+  /** Before the first use: microphone permission. Problems are said once, then she stops trying. */
+  const earsAllowed = async () => {
+    if (s.earsBlocked) return false;
+    if (!(await desk.micAccess())) {
+      s.earsBlocked = true;
+      say("i can't hear you: microphone access is off (System Settings → Privacy & Security → Microphone).", { sticky: true, force: true });
+      return false;
+    }
+    return true;
+  };
+  const earsFailed = (e: unknown) => {
+    s.earsBlocked = true;
+    ears.stopMic();
+    say(`my ears aren't working: ${e instanceof Error ? e.message : e}`, { sticky: true, force: true });
+  };
+  /** Tap to talk (shortcut, tray, the mic button): one sentence. */
+  const listen = async () => {
+    window.speechSynthesis?.cancel();
+    if (!(await earsAllowed())) return;
+    ears.listenOnce().catch(earsFailed);
+  };
+  // An action waiting for your yes (first time opening an app or website). In a ref too, for send().
+  type Pending = { a: Action; url?: string; key: string };
+  const [confirming, setConfirming] = useState<Pending | null>(null);
+  const pending = useRef<Pending | null>(null);
+  const ask = (p: Pending | null) => { pending.current = p; setConfirming(p); };
   // Her engines (src/brain/engines.ts): a local model through Ollama, and her own tiny chat-brain as the fallback.
   const engines = useMemo(() => {
     const temp = () => REPLY_TEMP[s.settings.replies];
@@ -141,6 +197,7 @@ export function Companion() {
     clearTimeout(sayTimer.current);
     setSaid(line);
     herLine.current = line;
+    speak(line);
     if (!sticky) sayTimer.current = window.setTimeout(() => { setSaid(''); herLine.current = ''; }, ms || 3500 + line.length * 60);
   };
 
@@ -151,6 +208,88 @@ export function Companion() {
     herLine.current = '';
     lastChatAt.current = 0;
     setSaid('');
+  };
+
+  // --- Voice out ------------------------------------------------------------------------------------------
+  // Her lines read aloud with a system voice (offline: macOS and Windows ship them). Off unless "Speak her replies"
+  // is on, and never while quiet, hidden in a call app, or when a newer line replaces it.
+  const voice = useRef<SpeechSynthesisVoice | null>(null);
+  const pickVoice = () => {
+    if (voice.current) return voice.current;
+    const all = window.speechSynthesis?.getVoices() ?? [];
+    const like = ['Samantha', 'Ava', 'Zoe', 'Allison', 'Karen', 'Tessa', 'Moira', 'Zira', 'Jenny', 'Aria'];
+    voice.current = like.map((n) => all.find((v) => v.name.startsWith(n))).find(Boolean)
+      ?? all.find((v) => v.lang.startsWith('en') && v.localService) ?? null;
+    return voice.current;
+  };
+  const speak = (text: string) => {
+    const synth = window.speechSynthesis;
+    if (!synth || !s.settings.speak || !text || Date.now() < s.quietUntil || isQuietApp(s.app?.kind)) return;
+    synth.cancel(); // her newest line wins
+    const u = new SpeechSynthesisUtterance(text.replace(/…/g, '...'));
+    const v = pickVoice();
+    if (v) u.voice = v;
+    u.rate = 1.05;
+    u.pitch = 1.3; // a little higher: she's small
+    synth.speak(u);
+  };
+
+  /** Answer with a line she already knows (actions, "what am i doing?"): typed out, spoken, kept in the chat. */
+  const answerDirectly = async (id: number, message: string | null, text: string) => {
+    speak(text);
+    for (let i = 1; i <= text.length; i++) {
+      if (id !== talkRef.current) return;
+      setSaid(text.slice(0, i));
+      await new Promise((r) => setTimeout(r, TYPE_MS));
+    }
+    const turns = message ? [{ who: 'you' as const, text: message }] : [];
+    history.current = [...history.current, ...turns, { who: 'mimi' as const, text }].slice(-8);
+    lastChatAt.current = Date.now();
+    setReplying(false);
+    mimi.setBusy('reply', false);
+  };
+
+  // --- Hands ------------------------------------------------------------------------------------------------
+  /** Do it (main checks it again), and say how it went. */
+  const runAction = async (a: Action, url?: string) => {
+    const r = await desk.act({ ...a, url });
+    stageRef.current?.react(r.ok ? 'nod' : 'look_around', true);
+    return r.ok ? doingLine(a) || 'done!' : `hmm, ${r.error}.`;
+  };
+  const batteryLine = async () => {
+    const nav = navigator as Navigator & { getBattery?: () => Promise<{ level: number; charging: boolean }> };
+    if (!nav.getBattery) return "i can't see your battery from here.";
+    const b = await nav.getBattery();
+    const pct = Math.round(b.level * 100);
+    return `you're at ${pct}%${b.charging ? ' and charging.' : pct < 20 ? '. maybe plug in soon?' : '.'}`;
+  };
+  /** A command from you: battery answered, harmless things done, a new app or website asked about first. */
+  const doAction = async (id: number, message: string, a: Action, alsoSaid: string[] = []) => {
+    let text: string;
+    if (a.type === 'battery') text = await batteryLine();
+    else {
+      const url = a.type === 'open_website' ? siteUrl(a.target!) ?? undefined
+        : a.type === 'web_search' ? `https://duckduckgo.com/?q=${encodeURIComponent(a.target!)}` : undefined;
+      const key = permissionKey(a);
+      if (a.type === 'open_website' && !url) text = `hmm, which website do you mean by "${a.target}"?`;
+      else if (key && !s.settings.allowed.includes(key)) { ask({ a, url, key }); text = askLine(a); }
+      else text = await runAction(a, url);
+    }
+    await answerDirectly(id, message, [text, ...alsoSaid].filter(Boolean).join(' '));
+  };
+  /** Your answer to "want me to open …?": yes remembers it (no more asking for that app or site). */
+  const confirm = async (yes: boolean, message: string | null = null) => {
+    const p = pending.current;
+    ask(null);
+    if (!p) return;
+    const id = ++talkRef.current;
+    setReplying(true);
+    let text = "okay, i won't.";
+    if (yes) {
+      desk.allow(p.key);
+      text = await runAction(p.a, p.url);
+    }
+    await answerDirectly(id, message, text);
   };
 
   /** "Quiet for 1 hour" is on: no starting conversations, no wandering or flying over. Your reminders still show. */
@@ -198,10 +337,15 @@ export function Companion() {
     if (giveBack) desk.release(); // keyboard back to the app you were in
   };
 
-  const send = async (e: FormEvent) => {
+  const send = (e: FormEvent) => {
     e.preventDefault();
-    const message = draft.trim();
+    sendText(draft.trim());
+  };
+
+  /** A message from you, typed or spoken: the same path either way (hands, memory, chat). */
+  const sendText = async (message: string, spoken = false) => {
     if (!message || replying) return;
+    setYouSaid(spoken ? message : '');
     const id = ++talkRef.current;
     // Ears + mood + body react at once, exactly like on the website; then her brain answers.
     const h = mimi.hear(message);
@@ -213,26 +357,27 @@ export function Companion() {
     setReplying(true);
     mimi.setBusy('reply', true); // eyes pulse while she thinks
     s.lastTalkAt = Date.now();
+    window.speechSynthesis?.cancel();
+    // Answering "want me to open …?" by typing instead of clicking.
+    if (pending.current) {
+      if (/^(yes|yeah|yep|sure|ok|okay|go ahead|do it|please)\b/i.test(message)) { talkRef.current--; return confirm(true, message); }
+      if (/^(no|nope|nah|dont|don't|cancel|never ?mind)\b/i.test(message)) { talkRef.current--; return confirm(false, message); }
+      ask(null); // you moved on: the question is dropped
+    }
+    // Fixed commands ("pause", "skip this song", "louder", battery): code, instant, no model needed.
+    const quick = quickCommand(message);
+    if (quick) return doAction(id, message, quick);
     // "what am i doing?" with a known app: a plain fact, answered directly (see apps.ts asksWhatImDoing).
     if (s.app && asksWhatImDoing(message)) {
-      const text = answerWhatImDoing(s.app, message);
       stageRef.current?.react('nod', true);
-      for (let i = 1; i <= text.length; i++) {
-        if (id !== talkRef.current) return;
-        setSaid(text.slice(0, i));
-        await new Promise((r) => setTimeout(r, TYPE_MS));
-      }
-      history.current = [...history.current, { who: 'you' as const, text: message }, { who: 'mimi' as const, text }].slice(-8);
-      lastChatAt.current = Date.now();
-      setReplying(false);
-      mimi.setBusy('reply', false);
-      return;
+      return answerDirectly(id, message, answerWhatImDoing(s.app, message));
     }
     const picked: Engine = s.settings.brain === 'local' ? engines.local : engines.tiny;
     await memoryReady.current; // her memory must be loaded before she keeps (or reads) anything
     // 1. Anything worth keeping? (name, facts, reminder, note, to-do…) Done before she answers, so her reply only
     //    confirms what was really saved. Engines that can't (her tiny brain) keep nothing.
     let keptItems: Kept[] = [];
+    let action: Action | null = null;
     let couldKeep = !!picked.keep;
     if (picked.keep) {
       try {
@@ -240,6 +385,7 @@ export function Companion() {
         if (found) {
           keptItems = memory.apply(found, new Date(), message);
           if (keptItems.length) saveMemory();
+          action = found.action ?? null; // "open figma", "search for …": her hands, below
         }
       } catch {
         couldKeep = false; // local model not running: she'll answer with her own brain below, and keep nothing
@@ -252,6 +398,9 @@ export function Companion() {
         : 'nothing was saved: her little brain can\'t keep reminders or notes. Tray → Brain → Local model'
       : '';
     if (id !== talkRef.current) return;
+    // A command: she does it (or asks first) and says so; no chatty model reply needed. Anything kept from the
+    // same message is confirmed too ("on it! opening spotify. okay! i'll remind you at …").
+    if (action) return doAction(id, message, action, keptItems.map((k) => k.confirm));
     // 2. Her answer, knowing what she remembers and what she just kept.
     const req = {
       history: history.current,
@@ -282,6 +431,7 @@ export function Companion() {
         setSaid('');
         return;
       }
+      speak(text);
       if (reply.engine === engines.local.name) {
         for (let i = 1; i <= text.length; i++) { // the local model answers all at once: she types it out
           if (id !== talkRef.current) return;
@@ -427,14 +577,29 @@ export function Companion() {
     showThoughts.current = next.showThoughts;
     if (!next.showThoughts) setThoughts(null);
     if (next.size !== was.size) stageRef.current?.react('ear_wiggle'); // she notices she changed size
+    if (next.listen !== was.listen) s.earsBlocked = false; // switching it again: try again
+    if (next.speak && !was.speak) { voice.current = null; setTimeout(() => speak("okay! i'll talk out loud now."), 300); }
+    if (!next.speak && was.speak) window.speechSynthesis?.cancel();
     // "Stay put" switched on mid-trip: she stops right there instead of finishing her own journey
     // (a trip you asked for, like "Call her over", still finishes).
     if (next.stayPut && !was.stayPut && flight.mode === 'fly' && Date.now() >= s.orderedUntil) flight.goTo(flight.x, flight.y);
   };
 
   // The latest versions of the handlers above, for listeners set up once.
-  const act = useRef({ summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat });
-  act.current = { summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat };
+  /** Should she be listening for "mimi" right now? Only when it makes sense, and never in secret. */
+  const wantWake = () => s.settings.listen && !s.earsBlocked && !s.hidden && !s.locked && Date.now() >= s.quietUntil
+    && !isQuietApp(s.app?.kind) && s.idle < AWAY_SEC;
+  const syncEars = async () => {
+    const want = wantWake();
+    // Compare with what was asked for, not with whether the mic is on: tap-to-talk (and its first-time model
+    // download) also uses the ears, and checking the state switched them off mid-sentence.
+    if (want === ears.wakeWanted) return;
+    if (want && !(await earsAllowed())) return;
+    ears.setWake(want).catch(earsFailed);
+  };
+
+  const act = useRef({ summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars });
+  act.current = { summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars };
   const latest = useRef({ chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice });
   latest.current = { chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice };
 
@@ -586,6 +751,9 @@ export function Companion() {
       desk.onSummon(() => act.current.summon()),
       desk.onCome(() => act.current.come()),
       desk.onSettings((next) => act.current.applySettings({ ...DEFAULT_SETTINGS, ...next })),
+      desk.onListenOnce(() => act.current.listen()),
+      desk.onHidden((h) => { s.hidden = h; }),
+      desk.onVoiceProgress((pct) => act.current.say(`getting my ears ready… ${pct}%`, { sticky: true, force: true })),
       desk.onQuiet((untilMs) => {
         const starting = untilMs > Date.now() && !(Date.now() < s.quietUntil);
         s.quietUntil = untilMs;
@@ -658,6 +826,7 @@ export function Companion() {
         st.react(step.clip);
       }
       if (showThoughts.current) setThoughts(life.thought());
+      act.current.syncEars(); // start or stop listening for "mimi" as things change (cheap when nothing does)
       // Reminders: when their time comes and you're at the computer (otherwise as soon as you're back).
       // Waits only if you've been away 5+ minutes (or the screen is locked); then it greets you when you're back.
       if (memoryState.current.loaded && !s.locked && s.idle < AWAY_SEC && !l.replying) act.current.remind(now);
@@ -693,7 +862,7 @@ export function Companion() {
     }
   };
 
-  const visible = chatOpen || !!said || replying;
+  const visible = chatOpen || !!said || replying || earState === 'listening' || earState === 'loading';
   return (
     <>
       <div ref={bodyRef} className="mimi-body" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
@@ -707,11 +876,20 @@ export function Companion() {
         aria-live="polite"
         onClick={() => { if (!chatOpen && !replying && said) openChat(); }} // answer what she said
       >
+        {earState === 'loading' && !said && <p className="hint thinking">getting my ears ready…</p>}
+        {earState === 'listening' && <p className="hint listening">listening… {hearing && <b>{hearing}</b>}</p>}
+        {youSaid && earState !== 'listening' && <p className="hint you-said">you said: “{youSaid}”</p>}
         {(said || replying) && (
           <p className="said">
             {said}
             {replying && <span className="caret" />}
           </p>
+        )}
+        {confirming && !replying && (
+          <div className="confirm">
+            <button type="button" className="yes" onClick={(e) => { e.stopPropagation(); confirm(true); }}>yes</button>
+            <button type="button" onClick={(e) => { e.stopPropagation(); confirm(false); }}>no</button>
+          </div>
         )}
         {chatOpen && !said && !replying && <p className="hint">hi! what is it?</p>}
         {replying && !said && <p className="hint thinking">thinking…</p>}
@@ -727,6 +905,9 @@ export function Companion() {
               autoComplete="off"
               spellCheck={false}
             />
+            <button type="button" className={`mic ${earState === 'listening' ? 'on' : ''}`} onClick={listen} aria-label="Talk instead of typing" title="talk instead of typing">
+              🎙
+            </button>
           </form>
         )}
       </div>

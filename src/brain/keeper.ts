@@ -1,4 +1,5 @@
 import type { Extracted } from './memory';
+import { ACTION_TYPES, normalizeAction } from './actions';
 
 // "Is there something in this message worth keeping?" Asked of the language model as a fixed JSON form before she
 // replies. Small models are far more reliable at filling a form than at deciding to call a tool: tested on 12
@@ -18,8 +19,13 @@ export const KEEP_SCHEMA = {
     todo: { type: ['string', 'null'] },
     done_todo: { type: ['string', 'null'] },
     forget: { type: ['string', 'null'] },
+    action: {
+      type: ['object', 'null'],
+      properties: { type: { type: 'string', enum: [...ACTION_TYPES] }, target: { type: ['string', 'null'] } },
+      required: ['type', 'target'],
+    },
   },
-  required: ['name', 'facts', 'reminder', 'note', 'todo', 'done_todo', 'forget'],
+  required: ['name', 'facts', 'reminder', 'note', 'todo', 'done_todo', 'forget', 'action'],
 } as const;
 
 /** The instructions for the form. `openTodos` lets it recognise "done!" about one of them. */
@@ -31,6 +37,7 @@ export function keepPrompt(openTodos: string[], knownFacts: string[]): string {
 - note: only if they ask to note or write something down.
 - todo: only if they ask to add a task to their list.
 - done_todo: only if they say they finished one of their open to-dos: ${openTodos.length ? openTodos.map((t) => `"${t}"`).join(', ') : 'none'}.
+- action: only if they ask you to DO something on their computer right now: open_app (target: the app name), open_website (target: the site or address), web_search (target: what to search for), play_pause / next_track / previous_track (music), volume_up / volume_down / mute, battery (they ask about their battery). Talking ABOUT an app, a website or music is not a command; questions about you are not commands.
 - forget: only if they ask to forget something they told you. Known facts: ${knownFacts.length ? knownFacts.map((t) => `"${t}"`).join(', ') : 'none'}.
 Everything else null or empty.`;
 }
@@ -53,5 +60,8 @@ export function normalizeKept(raw: unknown): Extracted {
     : [];
   const r = o.reminder as Record<string, unknown> | null;
   const reminder = r && str(r.what) ? { what: str(r.what)!, when: str(r.when) ?? '' } : null;
-  return { name: str(o.name), facts, reminder, note: str(o.note), todo: str(o.todo), done_todo: str(o.done_todo), forget: str(o.forget) };
+  return {
+    name: str(o.name), facts, reminder, note: str(o.note), todo: str(o.todo), done_todo: str(o.done_todo), forget: str(o.forget),
+    action: normalizeAction(o.action), // only a type from her list, with a plain target where one is needed
+  };
 }

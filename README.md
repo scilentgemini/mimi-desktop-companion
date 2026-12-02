@@ -16,6 +16,12 @@ chat with her.
   it went. Now and then, when you're around but not busy, she starts a little conversation herself.
 - 🖥️ **She can notice what you're up to** (optional). Turn it on and she knows which app you're in, just its name:
   "how's the coding going?" after a while in your editor, and never a peep during a call or presentation.
+- 🦾 **She can do things for you.** "open figma", "go to youtube", "search for …", "pause", "skip this song",
+  "louder", "how much battery do i have?". A short, fixed list, and she asks before opening an app or website for the
+  first time.
+- 🗣️ **She can talk out loud** (optional), with your computer's own voices, offline.
+- 👂 **She can listen** (optional): say "mimi, open spotify", or press a shortcut and talk. Speech is recognised
+  on your computer; nothing you say is recorded or sent anywhere.
 - 📝 **She keeps things for you.** "remind me at 3 to call the printer", "note: the client wants mauve",
   "add coffee beans to my list". Reminders pop up at the right time, even while you're in another app.
 - 👾 **3D or pixel art.** Switch her to a pixel-art sprite from the menu: same Mimi, same gestures and moods.
@@ -69,6 +75,11 @@ It's charming, but much less clever.
 | Type and press Enter | answers, and sometimes waves, hops or comes closer |
 | "remind me in 20 minutes to stretch" | sets a reminder and confirms the time; when it's due she comes over and her bubble stays until you've seen it |
 | "note: …", "add … to my list", "i did …" | saves a note, adds a to-do, ticks it off |
+| "open spotify", "go to github.com", "search for …" | opens it (asks you the first time for each app or website) |
+| "pause", "skip this song", "louder", "mute" | controls your music (Spotify or Music on a Mac) and volume |
+| "how much battery do i have?" | tells you |
+| Say **"mimi, …"** (with *Listen for "mimi"* on) | wiggles her ears, listens to your sentence, and answers it like a typed message |
+| `Cmd+Shift+Enter` (Mac) / `Ctrl+Shift+Enter` (Windows), or 🎙 in her chat bubble | listens to one sentence (tap to talk, no always-on microphone) |
 | "what do you remember about me?" | tells you; "forget that …" makes her forget it |
 | Click a bubble she started | answers her: the chat opens with her line in it |
 | `Esc`, or click elsewhere with nothing typed | closes the chat |
@@ -90,7 +101,10 @@ Click her icon in the menu bar / tray:
 | **Personality** | Predictable · Balanced · Impulsive |
 | **Replies** | Careful · Normal · Playful |
 | **Summon shortcut** | a few options, or none |
-| **Her memory** | open her memory file · forget everything |
+| **Her memory** | open her memory file · open her action log · forget everything · forget apps & sites she may open |
+| **Listen for "mimi"** | off by default; keeps the microphone on so you can say "mimi, …" (paused while she's hidden, quiet, in a call app, or you're away) |
+| **Talk shortcut** | the tap-to-talk shortcut, or none |
+| **Speak her replies** | off by default; reads her lines out loud with a system voice (never while quiet or in a call app) |
 | **Notice which app I'm using** | off by default; when on, she knows the name of the app in front (nothing else) |
 | **Stay put** | she stays in her spot (still floating gently); she only moves when you drag her or call her |
 | **Show her thoughts** | a small card with what she wants, what she's doing, and why |
@@ -116,12 +130,29 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   `memory.json`, in the app's data folder. Open it any time from Tray → Her memory, or wipe it with
   **Forget everything**. Her mood, wants, position and your settings live in the same folder:
   `~/Library/Application Support/Mimi` on a Mac, `%APPDATA%\Mimi` on Windows. Delete it to give her a fresh start.
+- **What she can do on your computer** is a fixed list: open apps and websites, search the web (DuckDuckGo), play,
+  pause or skip music, change the volume, check the battery. Nothing else: no files, no messages, no purchases, no
+  settings, no commands. She asks before opening an app or website the first time; every action is written to
+  `actions.log` (Tray → Her memory → Open her action log).
+- **Her voice** uses your system's built-in voices, so nothing is sent anywhere.
+- **Her ears** (only if you use voice): speech is recognised on your computer with [Vosk](https://alphacephei.com/vosk).
+  The first time, she downloads its English model once (~40 MB, from the Vosk project) into her data folder. Nothing
+  you say is recorded, saved or sent. With *Listen for "mimi"* on, the microphone stays on (macOS shows the orange
+  dot) except while she's hidden, quiet, in a call app, or you're away; tap-to-talk only opens it for one sentence.
+  Listening costs roughly 10–15% of one CPU core and about 1 GB of memory while the model is loaded.
 - **She only speaks up when it suits you:** never while you're typing, not late at night, at most a few times a day.
 
 ## Troubleshooting
 - **Her bubble says "her own little brain (local model not running)".** Ollama isn't running, or the model isn't
   downloaded. Start Ollama (`brew services start ollama` on a Mac, or open the Ollama app) and run
   `ollama pull bonsai-2:4b`.
+- **"skip" or "pause" doesn't work.** On a Mac she controls Spotify or the Music app; macOS asks once whether she may
+  control it. If you said no, allow it in System Settings → Privacy & Security → Automation.
+- **She doesn't hear me.** macOS asks once for the microphone; if you said no, allow it in System Settings →
+  Privacy & Security → Microphone. Speak after she wiggles her ears, and pause briefly at the end of your sentence.
+- **She wakes up when nobody said "mimi".** Words that sound very close can still wake her now and then; she only
+  listens to the next sentence, and does nothing if it isn't a request. Turn *Listen for "mimi"* off and use the
+  talk shortcut if it happens too often.
 - **The shortcut does nothing.** Another app may already use it. Pick a different one under
   Tray → Summon shortcut; the menu tells you when one is taken.
 - **She's in the way.** Drag her somewhere else, turn on **Stay put**, or make her **Small**. In a meeting or

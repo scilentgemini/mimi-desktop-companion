@@ -64,3 +64,15 @@ body { user-select: none; -webkit-font-smoothing: antialiased; }
 /* Something she said by herself: click to answer it. */
 .bubble.answerable { cursor: pointer; }
 .bubble.answerable:hover { border-color: var(--ink); }
+/* "want me to open spotify?" yes / no */
+.bubble .confirm { display: flex; gap: 8px; margin-top: 8px; }
+.bubble .confirm button { padding: 5px 14px; font-size: 13px; border-radius: 999px; }
+.bubble .confirm .yes { background: var(--mauve); border-color: var(--mauve); color: #fff; }
+/* Her ears: listening line, what you said, and the mic button next to the text box. */
+.bubble .listening { color: var(--mauve); }
+.bubble .listening b { color: var(--ink); font-weight: 400; }
+.bubble .you-said { font-size: 12px; margin-bottom: 6px; }
+.bubble form { display: flex; align-items: center; gap: 6px; }
+.bubble .mic { padding: 2px 6px; border: 0; background: transparent; font-size: 15px; opacity: 0.6; }
+.bubble .mic:hover, .bubble .mic.on { opacity: 1; }
+.bubble .mic.on { animation: pulse 1s ease-in-out infinite; }
