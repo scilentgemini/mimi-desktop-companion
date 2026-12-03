@@ -66,6 +66,12 @@
           "arch": [
             "universal"
           ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
         }
       ],
       "category": "public.app-category.entertainment",
@@ -93,7 +99,19 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
-      "shortcutName": "Mimi"
-    }
+      "shortcutName": "Mimi",
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "scilentgemini",
+        "repo": "mimi-desktop-companion",
+        "releaseType": "prerelease"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

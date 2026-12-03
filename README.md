@@ -40,7 +40,7 @@ Applications. The first time you open her, macOS says it can't verify the develo
 developer account yet): open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. She
 lives in the **menu bar** (a little robot head), not the Dock.
 
-**Windows 10/11** *(preview)*: run `Mimi Setup <version>.exe`. If Windows says "Windows protected your PC", click
+**Windows 10/11** *(preview)*: run `Mimi-Setup-<version>.exe`. If Windows says "Windows protected your PC", click
 **More info → Run anyway**. She lives in the **system tray**. Please tell us how it went with the
 [Windows test report](https://github.com/scilentgemini/mimi-desktop-companion/issues/new?template=windows-test.yml)
 form: every report helps.
@@ -49,6 +49,12 @@ The first time she starts, she asks in her speech bubble which brain to use: **C
 own free key), **on this computer** (private: she helps you install Ollama, then downloads her model herself), or
 **just keep me company** (her own tiny brain: simple chat). You can change it anytime in **Settings → Brain**
 (menu-bar icon → Settings…); the sections below explain each in more detail. Everything else works straight away.
+
+**Updates:** once installed, she checks for a newer version now and then. When there is one, she asks in her bubble
+(*update* / *later*); nothing is downloaded until you say yes. Then she downloads it, restarts, and is the new
+version, with no installer to run. On a Mac this works when she's in your **Applications** folder (otherwise she
+opens the download page). Because the Mac app isn't signed yet, macOS may ask again for the microphone after an
+update. You can also update from the menu (*Update to v…*) or **Settings → General**, or switch checking off there.
 
 ## Requirements (to run from source)
 - **macOS** or **Windows 10/11**
@@ -149,7 +155,7 @@ Everything else is in the **Settings** window, with a line under each choice say
 | **Brain** | On this computer (Ollama) · Cloudflare (your own key, sends your chats) · Her own little brain. Your **Cloudflare key** (check & save, remove) and the **local model** (get Ollama, download her model, no commands to type) are right there · Replies (Careful · Normal · Playful) |
 | **Voice** | Speak her replies (system voice, never while quiet or in a call app) · Listen for "mimi" (keeps the microphone on; paused while she's hidden, quiet, in a call app, or you're away) · Hearing (On this computer (Whisper) · Cloudflare · Basic) · Talk shortcut · Summon shortcut |
 | **Privacy & memory** | Notice which app I'm using (the app's name only) · the apps and sites she may open, each removable · open her memory file · open her action log · forget everything |
-| **General** | Start at login · Show her thoughts (a small card with what she wants, what she's doing, and why) · version |
+| **General** | Start at login · Show her thoughts (a small card with what she wants, what she's doing, and why) · Check for updates (on by default; she always asks first) · version, *Check now* / *Update now* |
 
 Your choices are saved and kept between restarts.
 
@@ -243,10 +249,12 @@ GitHub builds everything; nothing has to be built locally.
   git push origin main:release
   ```
   **Release** builds the `.dmg` and the Windows installer, smoke-tests them and attaches them to a **draft**
-  release `v<version>` (install notes from `.github/release-notes.md`). Check it, add what's new, and press
-  **Publish**. Pushing again with the same version updates the draft; a published version is never changed (the
+  release `v<version>` (install notes from `.github/release-notes.md`), together with the files her in-app updater
+  reads (`latest-mac.yml` + the Mac `.zip`, `latest.yml` + `.blockmap`s). Check it, add what's new, and press
+  **Publish**: installed copies see it from then on (drafts are invisible to them). Pushing again with the same version updates the draft; a published version is never changed (the
   run stops and asks for a new version in `package.json`).
-- **Dependabot** opens pull requests for package updates (Electron especially); Check tests each one.
+- **Dependabot** opens pull requests for package updates (Electron especially); Check tests each one. Apply a
+  passing one with your own commit and close the pull request, rather than merging it.
 
 ## For maintainers
 - **How it works:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers the design, the code layout and her

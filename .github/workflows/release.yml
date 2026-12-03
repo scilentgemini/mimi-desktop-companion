@@ -56,5 +56,8 @@ jobs:
           gh release view "$VERSION" > /dev/null 2>&1 \
             || gh release create "$VERSION" --draft --target "$GITHUB_SHA" --title "Mimi $VERSION" --notes-file .github/release-notes.md \
             || gh release view "$VERSION" > /dev/null
-          if [ "$RUNNER_OS" = "Windows" ]; then FILES=(release/*.exe); else FILES=(release/*.dmg); fi
+          # The installers, plus what the in-app updater reads (electron/updates.js): latest*.yml lists each file with
+          # its SHA-512, the .zip is what a Mac swaps in, the .blockmaps let Windows download only what changed.
+          if [ "$RUNNER_OS" = "Windows" ]; then FILES=(release/*.exe release/*.exe.blockmap release/latest.yml)
+          else FILES=(release/*.dmg release/*.zip release/*.blockmap release/latest-mac.yml); fi
           gh release upload "$VERSION" "${FILES[@]}" --clobber

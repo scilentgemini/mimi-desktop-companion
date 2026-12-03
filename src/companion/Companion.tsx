@@ -18,6 +18,7 @@ import type { Turn } from '../brain/engine';
 import { desk } from './desk';
 import { Flight } from './flight';
 import { Welcome } from './Welcome';
+import { UpdateOffer } from './UpdateOffer';
 import { Life, type Thought } from './life';
 import { DEFAULT_SETTINGS, IMPULSE, REPLY_TEMP, SIZE_PX, SPEED, type Settings } from './settings';
 import { useReplyBrain } from './useReplyBrain';
@@ -163,7 +164,17 @@ export function Companion() {
   // First launch: her bubble asks which brain you'd like (Welcome.tsx) and nothing else talks over it.
   const [welcoming, setWelcoming] = useState(false);
   const welcomingRef = useRef(false);
-  const endWelcome = useCallback(() => { welcomingRef.current = false; setWelcoming(false); }, []);
+  // A newer version of her (UpdateOffer.tsx) takes over her bubble the same way; it waits for the welcome to finish.
+  const [offer, setOffer] = useState<{ version: string; start?: boolean } | null>(null);
+  const offerRef = useRef<{ version: string; start?: boolean } | null>(null);
+  const showOffer = useCallback((o: { version: string; start?: boolean } | null) => { offerRef.current = o; setOffer(o); }, []);
+  const pendingOffer = useRef<{ version: string; start?: boolean } | null>(null);
+  const endWelcome = useCallback(() => {
+    welcomingRef.current = false;
+    setWelcoming(false);
+    if (pendingOffer.current) { showOffer(pendingOffer.current); pendingOffer.current = null; }
+  }, [showOffer]);
+  const endOffer = useCallback(() => showOffer(null), [showOffer]);
   const [replying, setReplying] = useState(false);
   const [draft, setDraft] = useState('');
   const history = useRef<Turn[]>([]);
@@ -272,7 +283,7 @@ export function Companion() {
    * answers it: the chat opens with her line already in the conversation.
    */
   const say = (line: string, { sticky = false, ms = 0, force = false } = {}) => {
-    if (replying || (chatOpen && !force) || (welcomingRef.current && !force)) return;
+    if (replying || (chatOpen && !force) || ((welcomingRef.current || offerRef.current) && !force)) return;
     clearTimeout(sayTimer.current);
     setSaid(line);
     herLine.current = line;
@@ -635,7 +646,7 @@ export function Companion() {
 
   /** She starts a conversation: a follow-up, a to-do, your name, or small talk (src/brain/initiative.ts). */
   const startTalking = async () => {
-    if (welcomingRef.current) return; // she's asking which brain: no small talk on top of it
+    if (welcomingRef.current || offerRef.current) return; // she's asking something: no small talk on top of it
     s.starting = true;
     const topic = pickTopic(memory, new Date(), s.app);
     let line = topic.fallback;
@@ -890,6 +901,10 @@ export function Companion() {
       desk.onWelcome(() => { // a moment after she appears, so you see her first
         window.setTimeout(() => { welcomingRef.current = true; setWelcoming(true); }, 1800);
       }),
+      desk.onUpdate((o) => {
+        if (welcomingRef.current) pendingOffer.current = o; // after the welcome
+        else showOffer(o.start || !offerRef.current ? o : offerRef.current); // a yes from the tray restarts it as "start"
+      }),
       desk.onHidden((h) => { s.hidden = h; }),
       desk.onVoiceProgress((pct) => act.current.say(`getting my ears ready… ${pct}%`, { sticky: true, force: true })),
       desk.onPower(({ low }) => {
@@ -944,7 +959,7 @@ export function Companion() {
       window.removeEventListener('keydown', esc);
       offs.forEach((off) => off());
     };
-  }, [flight, s, memory]);
+  }, [flight, s, memory, showOffer]);
 
   // --- Her own life: her drives choose, the body plays it; moments of the day --------------------------------
   useEffect(() => {
@@ -1005,7 +1020,7 @@ export function Companion() {
     }
   };
 
-  const visible = welcoming || chatOpen || !!said || replying || earState === 'listening' || earState === 'loading' || earState === 'transcribing';
+  const visible = welcoming || !!offer || chatOpen || !!said || replying || earState === 'listening' || earState === 'loading' || earState === 'transcribing';
   return (
     <>
       <div id="dust" aria-hidden="true" />
@@ -1020,7 +1035,7 @@ export function Companion() {
         aria-live="polite"
         onClick={() => { if (!chatOpen && !replying && said) openChat(); }} // answer what she said
       >
-        {welcoming ? <Welcome onDone={endWelcome} /> : <>
+        {welcoming ? <Welcome onDone={endWelcome} /> : offer ? <UpdateOffer key={`${offer.version}${offer.start ? '!' : ''}`} {...offer} onDone={endOffer} /> : <>
         {earState === 'loading' && !said && <p className="hint thinking">getting my ears ready…</p>}
         {earState === 'listening' && <p className="hint listening">listening… {hearing && <b>{hearing}</b>}</p>}
         {earState === 'transcribing' && <p className="hint thinking">…</p>}

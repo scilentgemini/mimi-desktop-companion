@@ -38,6 +38,13 @@ export type Desk = {
   /** Downloads her local model through Ollama; progress (0–100) comes through onPullProgress. */
   ollamaPull(): Promise<{ ok: boolean; error?: string }>;
   onPullProgress: On<number>;
+  /** A newer version of her is out; start = you already said yes (tray, Settings). See UpdateOffer.tsx. */
+  onUpdate: On<{ version: string; start?: boolean }>;
+  /** Downloads and installs it, then she restarts. Resolves only if that didn't happen (manual: the download page opened). */
+  updateStart(): Promise<{ ok: boolean; error?: string; manual?: boolean; why?: string }>;
+  /** "later": she doesn't offer this version again until her next start. */
+  updateLater(): void;
+  onUpdateProgress: On<number>;
   /** Her memory file (memory.json in the app's data folder). */
   /** null = nothing saved yet; { broken } = the file was unreadable (kept aside as `keptAs`, if it could be moved). */
   memoryLoad(): Promise<MemoryData | { broken: true; keptAs: string | null } | null>;
@@ -89,6 +96,7 @@ const stub: Desk = {
   ollamaStatus: async () => ({ running: false, hasModel: false }),
   onWelcome: none, welcome: async () => ({ ok: false }), getOllama: () => {},
   ollamaPull: async () => ({ ok: false, error: 'no main process' }), onPullProgress: none,
+  onUpdate: none, updateStart: async () => ({ ok: false, error: 'no main process' }), updateLater: () => {}, onUpdateProgress: none,
   memoryLoad: async () => null, memorySave: () => {}, onMemoryWiped: none,
 };
 

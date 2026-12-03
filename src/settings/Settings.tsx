@@ -343,10 +343,36 @@ function General({ state, set }: Props) {
         hint={state.packaged ? 'She comes up when you log in.' : 'Only in the installed app.'} />
       <Toggle label="Show her thoughts" checked={s.showThoughts} onChange={set('showThoughts')}
         hint="A small panel beside her: what she wants to do and why." />
-      <p className="status">Mimi {state.version}</p>
+      <Toggle label="Check for updates" checked={s.updates} onChange={set('updates')} disabled={!state.update.updatable}
+        hint={state.update.updatable ? 'She looks for a newer version now and then, and asks before updating.' : 'Only in the installed app.'} />
+      <Updates state={state} />
       <div className="buttons">
         <button type="button" onClick={() => panel.open('lab')}>Open her lab</button>
       </div>
     </>
+  );
+}
+
+/** Her version, and what the last update check found. */
+function Updates({ state }: { state: PanelState }) {
+  const u = state.update;
+  const line = !u.updatable ? null
+    : u.state === 'checking' ? 'Checking…'
+    : u.state === 'none' ? "That's the newest version."
+    : u.state === 'available' ? <b>Version {u.version} is out.</b>
+    : u.state === 'downloading' ? `Updating to ${u.version}… ${u.pct}%`
+    : u.state === 'error' ? <span className="bad">{u.version ? "The update didn't work" : "Couldn't check"}: {u.error}</span>
+    : null;
+  return (
+    <div className="box">
+      <p>Mimi {state.version}{line && <> · {line}</>}</p>
+      {u.updatable && (
+        <div className="buttons">
+          {u.version && u.state !== 'downloading' && u.state !== 'checking'
+            ? <button type="button" className="primary" onClick={() => panel.startUpdate()}>Update now</button>
+            : <button type="button" disabled={u.state === 'checking' || u.state === 'downloading'} onClick={() => panel.checkUpdates()}>Check now</button>}
+        </div>
+      )}
+    </div>
   );
 }

@@ -9,6 +9,7 @@ import { execFile, spawn } from 'node:child_process';
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import * as updates from './updates.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEV_URL = process.env.MIMI_DEV_URL; // set by scripts/desktop.mjs
@@ -55,7 +56,7 @@ const CHOICES = {
   hearing: [['local', 'On this computer (Whisper)'], ['cloudflare', 'Cloudflare (sends what you say)'], ['basic', 'Basic (fastest, less accurate)']],
 };
 // On/off settings the Settings window may switch (anything else it sends is refused).
-const TOGGLES = ['stayPut', 'edges', 'speak', 'listen', 'noticeApps', 'showThoughts', 'startAtLogin'];
+const TOGGLES = ['stayPut', 'edges', 'speak', 'listen', 'noticeApps', 'showThoughts', 'startAtLogin', 'updates'];
 const DEFAULTS = {
   style: '3d',
   brain: 'local', localModel: 'bonsai-2:4b',
@@ -68,6 +69,7 @@ const DEFAULTS = {
   listen: false, // listen for "mimi" all the time (microphone stays on); tap-to-talk works without it
   listenHotkey: LISTEN_KEYS[0], // tap once, say one sentence
   hearing: 'local', // who turns your spoken sentence into text: 'local' (Whisper here), 'cloudflare', 'basic' (Vosk only)
+  updates: true, // look for a newer version of her now and then (she always asks before updating; electron/updates.js)
   welcomed: false, // she has asked which brain you want (first launch); see the welcome in src/companion/Welcome.tsx
 };
 let settings = { ...DEFAULTS };
@@ -92,6 +94,7 @@ function setSetting(key, value) {
   if (key === 'hotkey' || key === 'listenHotkey') registerHotkey();
   if (key === 'startAtLogin') app.setLoginItemSettings({ openAtLogin: value });
   if (key === 'brain' && value === 'local') warmUp();
+  if (key === 'updates' && value) checkUpdates();
   if (key === 'noticeApps') {
     winRestarts = 0; // switching it on again is a fresh start
     if (value) watchApps(); else stopWatchingApps();
@@ -774,6 +777,7 @@ function panelState() {
     taken: { summon: settings.hotkey !== 'off' && !hotkey, talk: settings.listenHotkey !== 'off' && !listenKey },
     power, cf: { saved: !!k, accountId: k?.accountId ?? '' },
     packaged: app.isPackaged, version: app.getVersion(), platform: process.platform,
+    update: { ...update, updatable: updates.updatable() },
   };
 }
 function panelRefresh() {
@@ -796,6 +800,8 @@ ipcMain.handle('panel:forget-allowed', (_e, key) => {
   setSetting('allowed', typeof key === 'string' ? settings.allowed.filter((k) => k !== key) : []);
   return true;
 });
+ipcMain.handle('panel:update-check', () => checkUpdates(true));
+ipcMain.on('panel:update-start', () => offerUpdate(true));
 const LAB = 'https://mimi.mauveine.tech';
 ipcMain.on('panel:open', (_e, what) => {
   if (what === 'memory') openMemoryFile();
@@ -807,6 +813,49 @@ function openActionLog() {
   if (!existsSync(actionLog())) writeFileSync(actionLog(), '');
   shell.openPath(actionLog());
 }
+
+// --- Updates --------------------------------------------------------------------------------------------------
+// The checking, downloading and installing is in electron/updates.js. Here: when to check, and telling her, the
+// tray and Settings. She offers a new version once per launch; "later" waits until the next start (or the tray).
+let update = { state: 'idle', version: null, page: null, pct: 0, error: '' }; // state: idle|checking|none|available|downloading|error
+let updateLater = null; // the version you said "later" to (this launch)
+let updating = null; // the running install, so a second click doesn't start another
+function setUpdate(next) {
+  update = { ...update, ...next };
+  panelRefresh();
+  trayMenu();
+}
+/** Looks for a newer version. `manual` (Settings → Check now) always reports back and doesn't pop up on her. */
+async function checkUpdates(manual = false) {
+  if (!updates.updatable() || update.state === 'checking' || update.state === 'downloading') return update;
+  setUpdate({ state: 'checking', error: '' });
+  try {
+    const found = await updates.check();
+    setUpdate(found ? { state: 'available', ...found } : { state: 'none', version: null, page: null });
+    if (found && !manual && updateLater !== found.version) send('update', { version: found.version });
+  } catch (e) {
+    setUpdate({ state: 'error', error: String(e?.message ?? e) }); // offline etc.: try again at the next check
+  }
+  return update;
+}
+/** Shows her offer; `start` (tray, Settings) means you already said yes: she starts right away. */
+function offerUpdate(start = false) {
+  if (!update.version) return;
+  if (hiddenUntil) setHidden(false);
+  send('update', { version: update.version, start });
+}
+ipcMain.on('mimi:update-later', () => { updateLater = update.version; });
+ipcMain.handle('mimi:update-start', () => (updating ??= (async () => {
+  setUpdate({ state: 'downloading', pct: 0 });
+  let shown = -1;
+  const r = await updates.install((pct) => {
+    send('update-progress', pct);
+    if (pct - shown >= 5 || pct === 100) { shown = pct; setUpdate({ pct }); } // Settings doesn't need every percent
+  });
+  // Still here: it didn't install. manual = she opened the download page instead (macOS, see updates.js).
+  setUpdate(r.manual ? { state: 'available' } : { state: 'error', error: r.error ?? 'something went wrong' });
+  return r;
+})().finally(() => { updating = null; })));
 
 // --- Quiet / hide for an hour (tray) --------------------------------------------------------------------------
 // For calls, screen sharing and presenting: things she can't detect on her own (a call in a browser looks like
@@ -847,6 +896,7 @@ ipcMain.handle('mimi:dev', (_e, cmd) => {
   if (cmd === 'show') setHidden(false);
   if (cmd === 'settings' || cmd === 'cf-key') openSettings(cmd === 'cf-key' ? 'brain' : '');
   if (cmd === 'welcome') send('welcome'); // see the first-launch welcome again (doesn't reset your choice)
+  if (cmd === 'update') send('update', { version: '9.9.9' }); // see her update offer ("update" then fails: nothing found)
   return { quietUntil, hiddenUntil, visible: !!win?.isVisible(), menu: lastMenu?.items.slice(0, 4).map((i) => i.label) };
 });
 
@@ -915,6 +965,7 @@ function trayMenu() {
     { label: 'Stay put', type: 'checkbox', checked: settings.stayPut, click: (i) => setSetting('stayPut', i.checked) },
     { label: 'Pixel style', type: 'checkbox', checked: settings.style === 'pixel', click: (i) => setSetting('style', i.checked ? 'pixel' : '3d') },
     { type: 'separator' },
+    ...(update.version && update.state !== 'downloading' ? [{ label: `Update to v${update.version}…`, click: () => offerUpdate(true) }] : []),
     { label: 'Settings…', accelerator: 'CommandOrControl+,', registerAccelerator: false, click: () => openSettings() },
     { label: 'Open her lab', click: () => shell.openExternal(LAB) },
     ...(DEV_URL ? [{ label: 'Inspect (dev)', click: () => win?.webContents.openDevTools({ mode: 'detach' }) }] : []),
@@ -951,6 +1002,11 @@ app.whenReady().then(() => {
   tray.setToolTip('Mimi');
   trayMenu();
   if (SMOKE) smokeTest();
+  else {
+    updates.cleanup(); // what the last update left behind (macOS)
+    setTimeout(() => settings.updates && checkUpdates(), 30_000); // not in the first moments: let her settle in
+    setInterval(() => settings.updates && checkUpdates(), 6 * HOUR);
+  }
 });
 
 /**

@@ -29,6 +29,9 @@ Reports about any of these are especially useful:
   or reach other endpoints is a problem.
 - **Opening apps and websites**: she asks the first time for each app or site and remembers your yes. Anything that
   makes her open something you didn't ask for, or skip that question, is a problem.
+- **Updates**: she only installs a version published on this repository's Releases page, and only after you say
+  yes. On a Mac the download must match the SHA-512 listed in the release's `latest-mac.yml`. Anything that makes her
+  install something else, or update without asking, is a problem.
 - **The microphone**: listening for "mimi" happens on your computer; your sentence only leaves it if you chose
   Cloudflare hearing. Anything that records or sends audio otherwise is a problem.
 - **Which app you're using** (off by default): she should only ever see the app's name, never window titles or

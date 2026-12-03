@@ -3,8 +3,8 @@
 
 import { DEFAULT_SETTINGS, type Settings } from '../companion/settings';
 
-/** The settings main keeps, including the few only main uses (shortcut, start at login). */
-export type AllSettings = Settings & { hotkey: string; startAtLogin: boolean };
+/** The settings main keeps, including the few only main uses (shortcut, start at login, updates). */
+export type AllSettings = Settings & { hotkey: string; startAtLogin: boolean; updates: boolean };
 export type Key = { value: string; label: string };
 
 export type PanelState = {
@@ -18,6 +18,8 @@ export type PanelState = {
   packaged: boolean; // the installed app (not dev)
   version: string;
   platform: string;
+  /** Updates (electron/updates.js). updatable: false in dev. */
+  update: { state: 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'error'; version: string | null; pct: number; error: string; updatable: boolean };
 };
 
 type Off = () => void;
@@ -34,19 +36,23 @@ export type Panel = {
   ollamaPull(): Promise<{ ok: boolean; error?: string }>;
   onPullProgress(fn: (pct: number) => void): Off;
   getOllama(): void;
+  checkUpdates(): Promise<PanelState['update']>;
+  startUpdate(): void;
 };
 
 const none = () => () => {};
 const stub: Panel = {
   get: async () => ({
-    settings: { ...DEFAULT_SETTINGS, hotkey: 'off', startAtLogin: false },
+    settings: { ...DEFAULT_SETTINGS, hotkey: 'off', startAtLogin: false, updates: true },
     choices: {}, hotkeys: [], listenKeys: [], taken: { summon: false, talk: false },
     power: { low: false, why: '' }, cf: { saved: false, accountId: '' }, packaged: false, version: 'dev', platform: 'web',
+    update: { state: 'idle', version: null, pct: 0, error: '', updatable: false },
   }),
   set: async () => false, onState: none, onGoto: none, forgetAllowed: async () => false, open: () => {},
   cfSave: async () => ({ ok: false, error: 'no main process' }), cfRemove: async () => false,
   ollamaStatus: async () => ({ running: false, hasModel: false }),
   ollamaPull: async () => ({ ok: false, error: 'no main process' }), onPullProgress: none, getOllama: () => {},
+  checkUpdates: async () => ({ state: 'idle', version: null, pct: 0, error: '', updatable: false }), startUpdate: () => {},
 };
 
 export const panel: Panel = (window as unknown as { panel?: Panel }).panel ?? stub;

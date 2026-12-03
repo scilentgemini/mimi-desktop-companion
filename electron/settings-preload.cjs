@@ -22,4 +22,6 @@ contextBridge.exposeInMainWorld('panel', {
   ollamaPull: () => ipcRenderer.invoke('mimi:ollama-pull'),
   onPullProgress: listen('mimi:pull-progress'),
   getOllama: () => ipcRenderer.send('mimi:get-ollama'),
+  checkUpdates: () => ipcRenderer.invoke('panel:update-check'),
+  startUpdate: () => ipcRenderer.send('panel:update-start'), // she shows the progress in her bubble
 });

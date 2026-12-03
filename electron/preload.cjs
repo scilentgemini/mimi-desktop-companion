@@ -33,6 +33,10 @@ contextBridge.exposeInMainWorld('desk', {
   getOllama: () => ipcRenderer.send('mimi:get-ollama'),
   ollamaPull: () => ipcRenderer.invoke('mimi:ollama-pull'),
   onPullProgress: listen('pull-progress'),
+  onUpdate: listen('update'), // a newer version of her is out (electron/updates.js)
+  updateStart: () => ipcRenderer.invoke('mimi:update-start'),
+  updateLater: () => ipcRenderer.send('mimi:update-later'),
+  onUpdateProgress: listen('update-progress'),
   focus: () => ipcRenderer.send('mimi:focus'),
   showNow: () => ipcRenderer.send('mimi:show-now'),
   act: (action) => ipcRenderer.invoke('mimi:act', action),
