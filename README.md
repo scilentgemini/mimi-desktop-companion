@@ -138,6 +138,7 @@ Click her icon in the menu bar / tray:
 | **Brain** | Local model (Ollama) · Cloudflare (your own key, sends your chats) · Her own little brain · **Cloudflare key…** |
 | **Size** | Small · Medium · Large |
 | **Speed** | Calm · Normal · Zippy |
+| *Low power* (shown, not a setting) | **automatic**: on battery, in macOS Low Power Mode or when the Mac runs hot, she's drawn about half as often and at normal (1×) resolution: roughly a third less CPU. Back to full smoothness when you plug in. |
 | **Personality** | Predictable · Balanced · Impulsive |
 | **Replies** | Careful · Normal · Playful |
 | **Summon shortcut** | a few options, or none |

@@ -9,6 +9,7 @@ import type { BodyAct, Engine, Reply } from '../brain/engine';
 import { CloudflareEngine, OllamaEngine, TinyEngine } from '../brain/engines';
 import { Memory, type Kept } from '../brain/memory';
 import { looksLikeKeeping, mustKeepFirst, quietPart } from '../brain/keeper';
+import { pacedLoop } from '../body/paced';
 import { askedFor, askLine, doingLine, permissionKey, quickCommand, siteUrl, type Action } from '../brain/actions';
 import { answerClock } from '../brain/moments';
 import { goodMoment, pickTopic } from '../brain/initiative';
@@ -58,6 +59,9 @@ const FPS = {
   asleep: 10,
   locked: 0, // screen locked or the Mac asleep: nobody can see her, so she isn't drawn at all
 };
+// Low power (automatic: on battery, Low Power Mode, running hot; see electron/main.js watchPower). About half,
+// where it hardly shows: hovering and sleeping are most of her day. Moving stays fluid enough to follow.
+const LOW_FPS: typeof FPS = { moving: 30, watching: 30, chatting: 20, hovering: 15, away: 8, asleep: 5, locked: 0 };
 
 function startPos(): [number, number] {
   try {
@@ -125,6 +129,8 @@ export function Companion() {
     earsBlocked: false, // microphone refused or the speech model failed: stop trying until settings change
     locked: false, // screen locked / Mac asleep
     fps: 0,
+    lowPower: false, // the computer is on battery / in Low Power Mode / hot: LOW_FPS and 1x drawing
+    wakeLoop: () => {}, // set by the frame loop: start the next frame now (pacedLoop.wake)
     forceFps: -1, // dev measuring only (__mimi.s().forceFps = 24): pin her rate; -1 = pick it as usual
   }).current;
   const [thoughts, setThoughts] = useState<Thought | null>(null); // "Show her thoughts" (tray), null = hidden
@@ -695,6 +701,7 @@ export function Companion() {
     if (e.button !== 0 || !stageRef.current?.hitTest(e.clientX, e.clientY)) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     s.press = { x: e.clientX, y: e.clientY, ox: flight.x - e.clientX, oy: flight.y - e.clientY, moved: false };
+    s.wakeLoop(); // picked up: follow your hand now, not after a slow (sleepy) frame gap
   };
   const move = (e: PointerEvent<HTMLDivElement>) => {
     const p = s.press;
@@ -727,29 +734,33 @@ export function Companion() {
 
   // --- Every frame: fly, place her and her bubble, pose her body ----------------------------------------------
   useEffect(() => {
-    let raf = 0, last = performance.now(), savedAt = 0;
+    let last = performance.now(), savedAt = 0;
     flight.setBounds(innerWidth, innerHeight, s.pad);
     /** The rate that fits this moment (see FPS). */
     const pickFps = (now: number) => {
       const l = latest.current;
       if (s.forceFps >= 0) return s.forceFps;
-      if (s.locked) return FPS.locked;
-      if (flight.mode !== 'hover' || s.press || l.replying || stageRef.current?.isBusy()) return FPS.moving;
-      if (l.mood?.asleep) return FPS.asleep;
-      if (now - s.cursorAt < 600) return FPS.watching;
-      if (l.chatOpen) return FPS.chatting;
-      if (s.idle > 60) return FPS.away;
-      return FPS.hovering;
+      const FPS_NOW = s.lowPower ? LOW_FPS : FPS;
+      if (s.locked) return FPS_NOW.locked;
+      if (flight.mode !== 'hover' || s.press || l.replying || stageRef.current?.isBusy()) return FPS_NOW.moving;
+      if (l.mood?.asleep) return FPS_NOW.asleep;
+      if (now - s.cursorAt < 600) return FPS_NOW.watching;
+      if (l.chatOpen) return FPS_NOW.chatting;
+      if (s.idle > 60) return FPS_NOW.away;
+      return FPS_NOW.hovering;
     };
-    const frame = (now: number) => {
-      raf = requestAnimationFrame(frame);
-      const fps = pickFps(now);
+    // The rate for right now, also passed to her body. Asked before every frame (and 4 times a second while she
+    // isn't drawn), so pacedLoop only wakes when there's a frame to draw (src/body/paced.ts).
+    const gap = () => {
+      const fps = pickFps(performance.now());
       if (fps !== s.fps) {
         s.fps = fps;
         stageRef.current?.setFps(fps);
       }
-      // Same cap for moving her on screen: shifting her by a pixel also makes the system redraw the window.
-      if (fps === 0 || now - last < 1000 / fps - 2) return;
+      return fps === 0 ? Infinity : fps >= 120 ? 0 : 1000 / fps;
+    };
+    // Same rate for moving her on screen: shifting her by a pixel also makes the system redraw the window.
+    const frame = (now: number) => {
       const SIZE = s.size;
       const asleep = latest.current.mood?.asleep ?? false;
       const f = flight.step((now - last) / 1000, asleep); // she keeps her float even when staying put
@@ -787,11 +798,12 @@ export function Companion() {
         }
       }
     };
-    raf = requestAnimationFrame(frame);
+    const loop = pacedLoop(frame, gap);
+    s.wakeLoop = loop.wake;
     const resized = () => flight.setBounds(innerWidth, innerHeight, s.pad);
     window.addEventListener('resize', resized);
     return () => {
-      cancelAnimationFrame(raf);
+      loop.stop();
       window.removeEventListener('resize', resized);
     };
   }, [flight, s]);
@@ -841,6 +853,10 @@ export function Companion() {
       desk.onListenOnce(() => act.current.listen()),
       desk.onHidden((h) => { s.hidden = h; }),
       desk.onVoiceProgress((pct) => act.current.say(`getting my ears ready… ${pct}%`, { sticky: true, force: true })),
+      desk.onPower(({ low }) => {
+        s.lowPower = low;
+        stageRef.current?.setLowPower(low);
+      }),
       desk.onQuiet((untilMs) => {
         const starting = untilMs > Date.now() && !(Date.now() < s.quietUntil);
         s.quietUntil = untilMs;
@@ -942,6 +958,7 @@ export function Companion() {
     mimi.viewProps.onStage(st);
     if (!st) return;
     st.setStyle(s.settings.style); // settings can arrive before her body has loaded
+    st.setLowPower(s.lowPower); // so can the power state
     const line = onReturn(0); // first start of the day in the morning: "good morning!"
     if (line) {
       st.react('wave');

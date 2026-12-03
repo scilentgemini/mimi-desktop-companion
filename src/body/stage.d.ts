@@ -31,6 +31,8 @@ export interface MimiStage {
   pixelSize(): number;
   /** Cap how often she's drawn (frames per second); 120+ = every screen refresh, 0 = stop drawing. */
   setFps(fps: number): void;
+  /** Low power: 3D drawn at 1x resolution instead of up to 2x. */
+  setLowPower(on: boolean): void;
   /** Look at a window point, even far outside her canvas. */
   lookAt(clientX: number, clientY: number): void;
   setTravelling(on: boolean): void;

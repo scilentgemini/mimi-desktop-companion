@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('desk', {
   onCursor: listen('cursor'),
   onActivity: listen('activity'),
   onAway: listen('away'),
+  onPower: listen('power'),
   onBack: listen('back'),
   onSummon: listen('summon'),
   onCome: listen('come'),

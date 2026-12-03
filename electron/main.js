@@ -150,6 +150,7 @@ function createWindow() {
     send('settings', settings); // also after a dev reload, so she keeps your choices
     send('quiet', quietUntil);
     send('hidden', !!hiddenUntil);
+    send('power', power);
   });
   win.on('blur', () => send('blur'));
   win.on('closed', () => { win = null; });
@@ -197,6 +198,35 @@ function watchActivity() {
   // Hard signals that you're gone or back, faster and surer than idle time.
   for (const ev of ['lock-screen', 'suspend']) powerMonitor.on(ev, () => send('away', ev));
   for (const ev of ['unlock-screen', 'resume']) powerMonitor.on(ev, () => send('back', ev));
+}
+
+// --- Low power (automatic) --------------------------------------------------------------------------------------
+// On battery, in macOS Low Power Mode, or when the Mac is running hot, she's drawn less often and at 1x resolution
+// (the page's LOW_FPS). No setting: it follows the computer. Windows' battery saver only runs on battery, so
+// "on battery" covers it there.
+let power = { low: false, why: '' };
+let lowPowerMode = false, hot = false;
+function checkPower() {
+  const why = lowPowerMode ? 'Low Power Mode' : hot ? 'running hot' : powerMonitor.isOnBatteryPower() ? 'on battery' : '';
+  if (why === power.why) return;
+  power = { low: !!why, why };
+  send('power', power);
+  if (tray) trayMenu();
+}
+function watchPower() {
+  for (const ev of ['on-battery', 'on-ac']) powerMonitor.on(ev, checkPower);
+  // macOS only: 'serious' / 'critical' means the system is already slowing itself down to cool off.
+  powerMonitor.on('thermal-state-change', (e) => { hot = ['serious', 'critical'].includes(e?.state ?? e); checkPower(); });
+  if (process.platform === 'darwin') {
+    // Low Power Mode has no event in Electron: ask pmset (a built-in tool, instant) once a minute.
+    const ask = () => execFile('/usr/bin/pmset', ['-g'], (err, out) => {
+      lowPowerMode = !err && /lowpowermode\s+1/.test(out);
+      checkPower();
+    });
+    setInterval(ask, 60_000);
+    ask();
+  }
+  checkPower();
 }
 
 // --- Her memory ----------------------------------------------------------------------------------------------
@@ -783,6 +813,7 @@ function trayMenu() {
     },
     { label: 'Size', submenu: radio('size') },
     { label: 'Speed', submenu: radio('speed') },
+    { label: power.low ? `Low power: on (${power.why})` : 'Low power: off (plugged in)', enabled: false },
     { label: 'Personality', submenu: radio('personality') },
     { label: 'Replies', submenu: radio('replies') },
     {
@@ -855,6 +886,7 @@ app.whenReady().then(() => {
   createWindow();
   watchCursor();
   watchActivity();
+  watchPower();
   screen.on('display-metrics-changed', refit);
   screen.on('display-added', refit);
   screen.on('display-removed', refit);

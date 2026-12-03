@@ -60,6 +60,8 @@ export type Desk = {
   showNow(): void;
   /** "Quiet for 1 hour": the time it ends (ms), or 0 when not quiet. */
   onQuiet: On<number>;
+  /** Low power (automatic): on battery, macOS Low Power Mode or running hot. `why` is shown in the tray. */
+  onPower: On<{ low: boolean; why: string }>;
   release(): void;
 };
 
@@ -68,7 +70,7 @@ const stub: Desk = {
   platform: 'web',
   onScreen: none, onCursor: none, onActivity: none, onAway: none, onBack: none,
   onSummon: none, onCome: none, onBlur: none, onSettings: none, onApp: none, appNow: async () => null,
-  setClickable: () => {}, focus: () => {}, release: () => {}, showNow: () => {}, onQuiet: none,
+  setClickable: () => {}, focus: () => {}, release: () => {}, showNow: () => {}, onQuiet: none, onPower: none,
   act: async () => ({ ok: false, error: "i can't do that in a browser" }), allow: () => {},
   voiceStatus: async () => ({ ready: false }), voiceDownload: async () => ({ ok: false, error: 'no main process' }),
   voiceRead: async () => new Uint8Array(), micAccess: async () => false, cloudTranscribe: async () => { throw new Error('no main process'); },

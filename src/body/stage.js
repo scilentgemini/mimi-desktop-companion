@@ -7,6 +7,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createFace } from './face.js';
 import { createPixelLook, GRADIENT } from './pixel.js';
+import { pacedLoop } from './paced';
 
 const DEG = Math.PI / 180;
 const LIMITS = { head: { yaw: 50, pitch: 20 }, torso: { yaw: 30, pitch: 12 }, eyes: { yaw: 10, pitch: 8 } };
@@ -36,7 +37,8 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     // Supersample on 1x screens (one mesh, cheap) so her edges stay clean; keep phones at 1.5.
     const coarse = window.matchMedia('(pointer: coarse)').matches;
     const PIXEL_RATIO = coarse ? Math.min(window.devicePixelRatio, 1.5) : Math.min(2, Math.max(window.devicePixelRatio, 1.5));
-    renderer.setPixelRatio(PIXEL_RATIO);
+    let pixelRatio = PIXEL_RATIO; // 1 in low power (setLowPower): a quarter of the pixels on a 2x screen
+    renderer.setPixelRatio(pixelRatio);
     // Khronos PBR Neutral keeps the baked stone colour true; AgX washed her out to a flat grey.
     renderer.toneMapping = THREE.NeutralToneMapping;
     renderer.toneMappingExposure = 0.95;
@@ -336,7 +338,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
             });
             camera.aspect = 1;
         } else {
-            renderer.setPixelRatio(PIXEL_RATIO);
+            renderer.setPixelRatio(pixelRatio);
             renderer.setSize(w, h, false);
             Object.assign(c.style, { width: '100%', height: '100%', imageRendering: '', marginLeft: '0', marginTop: '0' });
             artPx = 0;
@@ -386,23 +388,37 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     resize(true);
 
     // Pause when the tab is hidden.
-    document.addEventListener('visibilitychange', () => { visible = !document.hidden; if (visible) clock.getDelta(); });
+    document.addEventListener('visibilitychange', () => {
+        visible = !document.hidden;
+        if (visible) { clock.getDelta(); drawLoop?.wake(); }
+    });
 
     // Frame-rate cap. The screen may refresh 120 times a second, but a hovering robot doesn't need that: whoever
     // hosts her (the desktop body) sets a rate that fits what she's doing, and 0 stops drawing altogether. Asleep
     // (the website's dock) she also drops to ~20 fps. Skipped frames cost nothing; the clock delta covers them, so
     // her animations keep real time at any rate (dt is capped at 0.1 s: one 10 fps frame, no jumps after a pause).
-    let lastFrame = 0, frameMs = 0, paused = false;
+    let frameMs = 0, paused = false;
+    /** Low power: draw 3D at 1x (softer edges, ~4x fewer pixels on a Retina screen). Pixel art is already tiny. */
+    function setLowPower(on) {
+        const next = on ? 1 : PIXEL_RATIO;
+        if (next === pixelRatio) return;
+        pixelRatio = next;
+        resize(true);
+    }
     function setFps(fps) {
+        const wasPaused = paused;
         paused = fps <= 0;
         frameMs = paused || fps >= 120 ? 0 : 1000 / fps;
-        if (!paused) clock.getDelta(); // don't count the paused time as one huge step
+        if (wasPaused && !paused) clock.getDelta(); // don't count the paused time as one huge step
+        drawLoop?.wake();                            // a faster rate starts now, not after the old gap
     }
-    renderer.setAnimationLoop((now) => {
+    // Woken only when a frame is due (paced.ts), not on every screen refresh just to skip it.
+    const frameGap = () => (!visible || !mixer || paused)
+        ? Infinity
+        : Math.max(frameMs, asleep ? 50 : 0, style === 'pixel' && PIXEL_FPS ? 1000 / PIXEL_FPS : 0);
+    let drawLoop = null;
+    drawLoop = pacedLoop((now) => {
         if (!visible || !mixer || paused) return;
-        const gap = Math.max(frameMs, asleep ? 50 : 0, style === 'pixel' && PIXEL_FPS ? 1000 / PIXEL_FPS : 0);
-        if (gap && now - lastFrame < gap - 2) return;   // -2 ms: a 120 Hz tick that's a hair early still counts
-        lastFrame = now;
         resize();
         const dt = Math.min(clock.getDelta(), 0.1);
         for (const [b, q] of saved) b.quaternion.copy(q);
@@ -496,7 +512,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
         }
         if (style === 'pixel') pixel.render(); else renderer.render(scene, camera);
         readProbe(); // must be in the same task as render: after it, the browser may clear the drawing buffer
-    });
+    }, frameGap);
 
     /** Body pose from the scroll journey: { spin (turns), lean, tip (radians), lift (metres), follow (0..1) }. */
     function setPose(next) { Object.assign(pose, next); }
@@ -540,7 +556,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
         disposed = true;
         pixel?.dispose();
         for (const { toon } of looks.values()) toon.dispose();
-        renderer.setAnimationLoop(null);
+        drawLoop.stop();
         clearTimeout(blinkTimer);
         clearTimeout(sleepTimer);
         for (const ev of wakeEvents) window.removeEventListener(ev, wake);
@@ -549,7 +565,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     }
 
     return {
-        dispose, react, resize, setPose, setTravelling, think, attend, pointAt, setSleepAllowed, hitTest, lookAt, setFps,
+        dispose, react, resize, setPose, setTravelling, think, attend, pointAt, setSleepAllowed, hitTest, lookAt, setFps, setLowPower,
         setStyle,
         /** Pixel mode: CSS pixels per art pixel, so a host can move her in whole art pixels. 0 in 3D. */
         pixelSize: () => artPx,
