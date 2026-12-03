@@ -167,7 +167,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     host.addEventListener('pointerup', endDrag);
     host.addEventListener('pointercancel', endDrag);
     const saved = new Map();
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer(); // frame timing (THREE.Clock is deprecated)
     const _q = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _qm = new THREE.Quaternion();
     const _e = new THREE.Euler(0, 0, 0, 'YXZ'), _v = new THREE.Vector3();
 
@@ -413,12 +413,12 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     // Pause when the tab is hidden.
     document.addEventListener('visibilitychange', () => {
         visible = !document.hidden;
-        if (visible) { clock.getDelta(); drawLoop?.wake(); }
+        if (visible) { timer.update(); drawLoop?.wake(); }
     });
 
     // Frame-rate cap. The screen may refresh 120 times a second, but a hovering robot doesn't need that: whoever
     // hosts her (the desktop body) sets a rate that fits what she's doing, and 0 stops drawing altogether. Asleep
-    // (the website's dock) she also drops to ~20 fps. Skipped frames cost nothing; the clock delta covers them, so
+    // (the website's dock) she also drops to ~20 fps. Skipped frames cost nothing; the timer delta covers them, so
     // her animations keep real time at any rate (dt is capped at 0.1 s: one 10 fps frame, no jumps after a pause).
     let frameMs = 0, paused = false;
     /** Low power: draw 3D at 1x (softer edges, ~4x fewer pixels on a Retina screen). Pixel art is already tiny. */
@@ -432,7 +432,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
         const wasPaused = paused;
         paused = fps <= 0;
         frameMs = paused || fps >= 120 ? 0 : 1000 / fps;
-        if (wasPaused && !paused) clock.getDelta(); // don't count the paused time as one huge step
+        if (wasPaused && !paused) timer.update();   // don't count the paused time as one huge step
         drawLoop?.wake();                            // a faster rate starts now, not after the old gap
     }
     // Woken only when a frame is due (paced.ts), not on every screen refresh just to skip it.
@@ -443,7 +443,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     drawLoop = pacedLoop((now) => {
         if (!visible || !mixer || paused) return;
         resize();
-        const dt = Math.min(clock.getDelta(), 0.1);
+        const dt = Math.min(timer.update().getDelta(), 0.1);
         for (const [b, q] of saved) b.quaternion.copy(q);
         mixer.update(dt);
         face?.update(dt);
@@ -531,7 +531,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
             const spread = C(Math.abs(pose.vx) * 0.00035 + Math.abs(pose.lean) * 0.9 + C(vy * 0.00025, -0.12, 0.25) + spinSpeed * 0.3, 0, 0.75);
             const tilt = pose.lean * 0.8;                          // the high side lifts more, like a tightrope walker
             const back = C(speed * 0.0003, 0, 0.45);               // arms trail behind a fast move
-            const t = clock.elapsedTime;
+            const t = timer.getElapsed();
             const target = {                                       // plus tiny constant corrections: alive while hovering
                 L: { s: spread + tilt + 0.035 * Math.sin(t * 1.7), b: back + 0.03 * Math.sin(t * 1.1 + 1) },
                 R: { s: spread - tilt + 0.035 * Math.sin(t * 1.5 + 2), b: back + 0.03 * Math.sin(t * 1.3) },
