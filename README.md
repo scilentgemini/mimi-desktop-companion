@@ -250,7 +250,7 @@ GitHub builds everything; nothing has to be built locally.
   ```
   **Release** builds the `.dmg` and the Windows installer, smoke-tests them and attaches them to a **draft**
   release `v<version>` (install notes from `.github/release-notes.md`), together with the files her in-app updater
-  reads (`latest-mac.yml` + the Mac `.zip`, `latest.yml` + `.blockmap`s). Check it, add what's new, and press
+  reads (`latest-mac.yml` + the Mac `.zip`, `latest.yml` + the `.exe.blockmap`). Check it, add what's new, and press
   **Publish**: installed copies see it from then on (drafts are invisible to them). Pushing again with the same version updates the draft; a published version is never changed (the
   run stops and asks for a new version in `package.json`).
 - **Dependabot** opens pull requests for package updates (Electron especially); Check tests each one. Apply a
