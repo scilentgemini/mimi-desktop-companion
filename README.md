@@ -35,6 +35,25 @@ chat with her.
 ## Install
 Download the latest version from the [Releases page](https://github.com/scilentgemini/mimi-desktop-companion/releases).
 
+### What she needs
+| | |
+|---|---|
+| **System** | macOS 12 or newer (Apple silicon or Intel) · Windows 10 or 11, 64-bit *(preview)* |
+| **Disk** | about 230 MB to download, about 525 MB installed on a Mac |
+| **Internet** | only for updates and the Cloudflare brain; otherwise she works offline |
+
+Her brain is your choice (she asks the first time), and each needs something different:
+
+| Brain | Extra it needs |
+|---|---|
+| **Just keep me company** (her tiny brain) | nothing: runs on any computer |
+| **Cloudflare** | internet and your own free Cloudflare account. Nothing heavy runs on your computer, so it suits older or lighter machines. About $0.001–0.002 per message after Cloudflare's free daily allowance |
+| **On this computer** (Ollama) | the free [Ollama](https://ollama.com) app and her model: about 2 GB of disk. 8 GB of memory (RAM) or more recommended; Apple silicon or a good graphics card makes her replies faster |
+
+**Voice (optional):** listening for "mimi" uses about 1 GB of memory and 10–15% of one processor core while it's
+on, plus a one-time download of about 115 MB (her ears ~40 MB, Whisper for understanding you ~75 MB), and needs
+microphone permission.
+
 **macOS** (12 or newer, Apple silicon or Intel): open `Mimi-<version>-universal.dmg` and drag Mimi into
 Applications. The first time you open her, macOS says it can't verify the developer (she isn't signed with an Apple
 developer account yet): open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. She
