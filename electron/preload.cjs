@@ -28,6 +28,11 @@ contextBridge.exposeInMainWorld('desk', {
   memorySave: (data) => ipcRenderer.send('mimi:memory-save', data),
   onMemoryWiped: listen('memory-wiped'),
   ollamaStatus: () => ipcRenderer.invoke('mimi:ollama-status'),
+  onWelcome: listen('welcome'), // first launch: ask which brain
+  welcome: (choice) => ipcRenderer.invoke('mimi:welcome', choice),
+  getOllama: () => ipcRenderer.send('mimi:get-ollama'),
+  ollamaPull: () => ipcRenderer.invoke('mimi:ollama-pull'),
+  onPullProgress: listen('pull-progress'),
   focus: () => ipcRenderer.send('mimi:focus'),
   showNow: () => ipcRenderer.send('mimi:show-now'),
   act: (action) => ipcRenderer.invoke('mimi:act', action),

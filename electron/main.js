@@ -64,13 +64,15 @@ const DEFAULTS = {
   listen: false, // listen for "mimi" all the time (microphone stays on); tap-to-talk works without it
   listenHotkey: LISTEN_KEYS[0], // tap once, say one sentence
   hearing: 'local', // who turns your spoken sentence into text: 'local' (Whisper here), 'cloudflare', 'basic' (Vosk only)
+  welcomed: false, // she has asked which brain you want (first launch); see the welcome in src/companion/Welcome.tsx
 };
 let settings = { ...DEFAULTS };
 const settingsFile = () => join(app.getPath('userData'), 'settings.json');
 
 function loadSettings() {
   try {
-    settings = { ...DEFAULTS, ...JSON.parse(readFileSync(settingsFile(), 'utf8')) };
+    // A settings file from before the welcome existed means she's been set up already: no welcome for them.
+    settings = { ...DEFAULTS, welcomed: true, ...JSON.parse(readFileSync(settingsFile(), 'utf8')) };
   } catch {
     // first run (or an unreadable file): defaults
   }
@@ -151,6 +153,7 @@ function createWindow() {
     send('quiet', quietUntil);
     send('hidden', !!hiddenUntil);
     send('power', power);
+    if (!settings.welcomed && !SMOKE) send('welcome'); // first launch: she asks which brain you'd like
   });
   win.on('blur', () => send('blur'));
   win.on('closed', () => { win = null; });
@@ -319,6 +322,58 @@ ipcMain.handle('mimi:ollama-status', async () => {
     return { running: false, hasModel: false };
   }
 });
+// --- First launch: which brain? (her bubble asks; src/companion/Welcome.tsx) -----------------------------------
+// The page only names one of three choices; what each does is decided here.
+ipcMain.handle('mimi:welcome', (_e, choice) => {
+  if (!['cloudflare', 'local', 'tiny'].includes(choice)) return { ok: false };
+  let keyWindow = false;
+  if (choice !== 'cloudflare') setSetting('brain', choice);
+  else if (cfRead()) setSetting('brain', 'cloudflare');
+  else { keyFor = 'brain'; openKeyWindow(); keyWindow = true; } // picked once a working key is saved
+  setSetting('welcomed', true);
+  return { ok: true, keyWindow };
+});
+// Ollama's own download page, in your browser: a normal app install, nothing for you to type.
+ipcMain.on('mimi:get-ollama', () => shell.openExternal('https://ollama.com/download'));
+// Download her model through Ollama (its /api/pull), reporting progress to the page. Only her own model name.
+let pulling = null;
+ipcMain.handle('mimi:ollama-pull', (e) => {
+  pulling ??= (async () => {
+    try {
+      const res = await net.fetch(`${OLLAMA}/api/pull`, { method: 'POST', body: JSON.stringify({ model: settings.localModel, stream: true }) });
+      if (!res.ok || !res.body) return { ok: false, error: `Ollama said ${res.status}` };
+      // One JSON object per line. Each layer reports its own total/completed: progress = all of them together.
+      const layers = new Map();
+      const reader = res.body.getReader(), decoder = new TextDecoder();
+      let buffer = '', lastPct = -1;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop();
+        for (const line of lines) {
+          let m;
+          try { m = JSON.parse(line); } catch { continue; }
+          if (m.error) return { ok: false, error: String(m.error).slice(0, 120) };
+          if (m.digest && m.total) layers.set(m.digest, { total: m.total, completed: m.completed ?? 0 });
+          let total = 0, completed = 0;
+          for (const l of layers.values()) { total += l.total; completed += l.completed; }
+          const pct = total ? Math.floor((completed / total) * 100) : 0;
+          if (pct !== lastPct && !e.sender.isDestroyed()) { lastPct = pct; e.sender.send('mimi:pull-progress', pct); }
+          if (m.status === 'success') return { ok: true };
+        }
+      }
+      return { ok: false, error: 'the download stopped' };
+    } catch {
+      return { ok: false, error: "Ollama isn't running" };
+    } finally {
+      pulling = null;
+    }
+  })();
+  return pulling;
+});
+
 /** Load her model into memory ahead of time, so your first message doesn't wait for it (~2–3 s). */
 function warmUp() {
   net.fetch(`${OLLAMA}/api/chat`, { method: 'POST', body: JSON.stringify({ model: settings.localModel, messages: [], keep_alive: '30m' }) })
@@ -728,6 +783,7 @@ ipcMain.handle('mimi:dev', (_e, cmd) => {
   if (cmd === 'hide') setHidden(true);
   if (cmd === 'show') setHidden(false);
   if (cmd === 'cf-key') openKeyWindow();
+  if (cmd === 'welcome') send('welcome'); // see the first-launch welcome again (doesn't reset your choice)
   return { quietUntil, hiddenUntil, visible: !!win?.isVisible(), menu: lastMenu?.items.slice(0, 4).map((i) => i.label) };
 });
 

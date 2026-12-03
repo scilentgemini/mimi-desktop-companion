@@ -45,7 +45,10 @@ lives in the **menu bar** (a little robot head), not the Dock.
 [Windows test report](https://github.com/scilentgemini/mimi-desktop-companion/issues/new?template=windows-test.yml)
 form: every report helps.
 
-Then give her a brain (below). Everything else works straight away.
+The first time she starts, she asks in her speech bubble which brain to use: **Cloudflare** (fast, online, your
+own free key), **on this computer** (private: she helps you install Ollama, then downloads her model herself), or
+**just keep me company** (her own tiny brain: simple chat). You can change it anytime from the menu-bar icon →
+**Brain**; the sections below explain each in more detail. Everything else works straight away.
 
 ## Requirements (to run from source)
 - **macOS** or **Windows 10/11**

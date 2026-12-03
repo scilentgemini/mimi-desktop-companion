@@ -76,6 +76,13 @@ body { user-select: none; -webkit-font-smoothing: antialiased; }
 .bubble .confirm { display: flex; gap: 8px; margin-top: 8px; }
 .bubble .confirm button { padding: 5px 14px; font-size: 13px; border-radius: 999px; }
 .bubble .confirm .yes { background: var(--mauve); border-color: var(--mauve); color: #fff; }
+/* First-launch welcome (Welcome.tsx): her brain choices, stacked, with a small line under each. */
+.bubble .choices { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.bubble .choices button { padding: 7px 12px; font: 13px var(--font); border-radius: 12px; text-align: left; }
+.bubble .choices button small { display: block; font-size: 11px; opacity: 0.7; margin-top: 1px; }
+.bubble .choices .yes { background: var(--mauve); border-color: var(--mauve); color: #fff; }
+.bubble .progress { height: 6px; margin-top: 8px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.bubble .progress i { display: block; height: 100%; background: var(--mauve); transition: width .4s; }
 /* Her ears: listening line, what you said, and the mic button next to the text box. */
 .bubble .listening { color: var(--mauve); }
 .bubble .listening b { color: var(--ink); font-weight: 400; }

@@ -29,6 +29,15 @@ export type Desk = {
   /** One chat request to the local Ollama server, through the main process. */
   ollama(body: object): Promise<OllamaChatResponse>;
   ollamaStatus(): Promise<{ running: boolean; hasModel: boolean }>;
+  /** First launch: she asks which brain you'd like (Welcome.tsx). */
+  onWelcome: On<void>;
+  /** keyWindow: the Cloudflare key window opened (no key saved yet). */
+  welcome(choice: 'cloudflare' | 'local' | 'tiny'): Promise<{ ok: boolean; keyWindow?: boolean }>;
+  /** Opens ollama.com/download in your browser. */
+  getOllama(): void;
+  /** Downloads her local model through Ollama; progress (0–100) comes through onPullProgress. */
+  ollamaPull(): Promise<{ ok: boolean; error?: string }>;
+  onPullProgress: On<number>;
   /** Her memory file (memory.json in the app's data folder). */
   /** null = nothing saved yet; { broken } = the file was unreadable (kept aside as `keptAs`, if it could be moved). */
   memoryLoad(): Promise<MemoryData | { broken: true; keptAs: string | null } | null>;
@@ -78,6 +87,8 @@ const stub: Desk = {
   cloudChatStream: async () => { throw new Error('no main process'); }, onVoiceProgress: none, onListenOnce: none, onHidden: none,
   ollama: async () => ({ error: 'ollama-unreachable' }), // a plain browser has no main process to ask
   ollamaStatus: async () => ({ running: false, hasModel: false }),
+  onWelcome: none, welcome: async () => ({ ok: false }), getOllama: () => {},
+  ollamaPull: async () => ({ ok: false, error: 'no main process' }), onPullProgress: none,
   memoryLoad: async () => null, memorySave: () => {}, onMemoryWiped: none,
 };
 
