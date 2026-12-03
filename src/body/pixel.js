@@ -62,6 +62,7 @@ const PixelShader = {
         palette: { value: [...PALETTE.map(screenColor), screenColor(OUTLINE)] },
         darker: { value: DARKER },
         shadow: { value: screenColor(SHADOW) },
+        ditherShift: { value: 0 },
     },
     vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -77,6 +78,7 @@ const PixelShader = {
         uniform vec3 palette[${PALETTE.length + 1}];
         uniform int darker[${PALETTE.length}];
         uniform vec3 shadow;
+        uniform float ditherShift; // art pixels her canvas was moved down by (the bob)
         varying vec2 vUv;
 
         // Nearest palette colour, weighted the way eyes weigh brightness (green counts most).
@@ -138,7 +140,9 @@ const PixelShader = {
                 return;
             }
             // Her floor shadow (faint alpha): solid pixels where the dither pattern says so, denser where darker.
-            if (c.a > 0.02 && c.a * 3.0 > bayer(gl_FragCoord.xy)) { gl_FragColor = vec4(shadow, 1.0); return; }
+            // The pattern is pinned to the desktop, not to her canvas: otherwise its dots ride up and down with her
+            // bob, and the shadow looks attached to her even though its outline stays on the ground.
+            if (c.a > 0.02 && c.a * 3.0 > bayer(gl_FragCoord.xy + vec2(0.0, ditherShift))) { gl_FragColor = vec4(shadow, 1.0); return; }
             gl_FragColor = vec4(0.0); // see-through
         }`,
 };
@@ -170,6 +174,8 @@ export function createPixelLook(renderer, scene, camera, { hide = [] } = {}) {
     const clear = new THREE.Color();
 
     return {
+        /** Her canvas was moved down by this many art pixels: keep the shadow's dither still on screen. */
+        setDitherShift(px) { u.ditherShift.value = Math.round(px); },
         setSize(n) {
             composer.setSize(n, n);
             normals.setSize(n, n);

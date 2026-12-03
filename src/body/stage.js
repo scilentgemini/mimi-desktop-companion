@@ -79,6 +79,24 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     floor.receiveShadow = true;
     floor.visible = floorShadow; // off where she stands behind something (the 404 zero): the shadow would show outside it
     scene.add(floor);
+    // Her hover bob moves her whole canvas on screen (a whole-pixel slide keeps pixel art crisp), which would drag
+    // the shadow along. So the floor looks up the shadow somewhere else: `shift` slides it back down to stay on the
+    // ground, `scale` (about the shadow's centre, per axis) shrinks it as she rises and spreads it as she sinks,
+    // and stretches it along her flight.
+    // The floor's own vertices don't move, only the spot in the shadow map each one reads.
+    const SHADOW_CENTRE = new THREE.Vector3(0.0265, 0, -0.053); // her middle, cast along the key light onto the floor
+    const shadowLook = { shift: { value: new THREE.Vector2() }, scale: { value: new THREE.Vector2(1, 1) }, centre: { value: SHADOW_CENTRE } };
+    floor.material.onBeforeCompile = (shader) => {
+        Object.assign(shader.uniforms, { shadowShift: shadowLook.shift, shadowScale: shadowLook.scale, shadowCentre: shadowLook.centre });
+        shader.vertexShader = shader.vertexShader
+            .replace('void main() {', 'uniform vec2 shadowShift;\nuniform vec2 shadowScale;\nuniform vec3 shadowCentre;\nvoid main() {')
+            .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+            #ifdef USE_SHADOWMAP
+                // Read the shadow from where it would be: back up by the shift (x = right, z = towards the camera,
+                // which is down on screen), then pull in or push out from its centre.
+                worldPosition.xz = shadowCentre.xz + (worldPosition.xz - shadowCentre.xz - shadowShift) / shadowScale;
+            #endif`);
+    };
 
     const camera = new THREE.PerspectiveCamera(26, 1, 0.01, 10);
     camera.position.set(0, 0.11, 0.52);   // same as the poster camera in scripts/sb_poster.py
@@ -95,7 +113,10 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     // so at a three-quarter view it tipped her toward the camera instead of into the direction of travel.
     pivot.rotation.order = 'ZXY';
     scene.add(pivot);
-    const pose = { spin: 0, lean: 0, tip: 0, lift: 0, follow: 1, vx: 0, vy: 0, moving: false };
+    const pose = { spin: 0, lean: 0, tip: 0, lift: 0, bob: 0, bobVel: 0, air: 0, follow: 1, vx: 0, vy: 0, moving: false };
+    // Ears: soft, so they trail her bob (follow-through). One spring for both; they flop up as she sinks and
+    // droop as she rises, a moment late.
+    const ears = { a: 0, v: 0 };
     // Balancing arms: each arm has a little spring per axis (spread out to the side, swing back), so the arms
     // react to her motion with weight: they spread as she speeds up, the high side lifts as she tilts, they
     // trail behind fast moves, and wobble a moment when she stops. Layered on top of whatever clip is playing.
@@ -310,7 +331,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     // buffer follows with a little hysteresis: re-allocating every frame would stutter, and scaling one
     // big buffer down with CSS is what made her look pixelated when docked.
     let bufW = 0, bufH = 0, lastResize = 0;
-    let style = '3d', pixel = null, artPx = 0;   // artPx: how many CSS pixels one art pixel covers (pixel mode)
+    let style = '3d', pixel = null, artPx = 0, viewH = 1;   // artPx: how many CSS pixels one art pixel covers (pixel mode)
     function resize(force = false) {
         const w = host.clientWidth, h = host.clientHeight;
         if (!w || !h) return;
@@ -332,6 +353,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
             pixel.setSize(n);
             artPx = k / dpr;
             const css = n * artPx;
+            viewH = css;
             Object.assign(c.style, {
                 width: `${css}px`, height: `${css}px`, imageRendering: 'pixelated',
                 marginLeft: `${(w - css) / 2}px`, marginTop: `${(h - css) / 2}px`,
@@ -342,6 +364,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
             renderer.setSize(w, h, false);
             Object.assign(c.style, { width: '100%', height: '100%', imageRendering: '', marginLeft: '0', marginTop: '0' });
             artPx = 0;
+            viewH = h;
             camera.aspect = w / h;
         }
         camera.updateProjectionMatrix();
@@ -445,7 +468,21 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
         pivot.rotation.z = pose.lean + (reduced ? 0 : THREE.MathUtils.clamp(-drag.bv * 0.04, -0.15, 0.15));
         pivot.rotation.x = pose.tip;
         pivot.position.y = PIVOT_Y + pose.lift + drag.lift;
-        floor.material.opacity = 0.14 * (1 - Math.min(1, pose.lift / 0.012) * 0.6);
+        // Her shadow. Bob (CSS px, + = down): it stays put, smaller and fainter at the top, bigger and darker
+        // below. Air (held or flung): she's high above it, so it shrinks, fades and falls a little further below
+        // her. Flight: it stretches along her path and lags a touch behind her.
+        const up = -pose.bob / BOB_PX;                                      // about -1 (lowest) .. 1 (highest)
+        const air = pose.air;
+        const C = THREE.MathUtils.clamp;
+        const fx = C(pose.vx / 600, -1, 1), fy = C(pose.vy / 600, -1, 1);  // flight speed, as a share of a brisk trip
+        const ppm = floorPxPerMetre();
+        const size = (1 - up * 0.12) * (1 - air * 0.45);
+        shadowLook.scale.value.set(size * (1 + Math.abs(fx) * 0.35), size * (1 + Math.abs(fy) * 0.25));
+        shadowLook.shift.value.set(-fx * 5 / ppm.x, (-pose.bob + air * 6 - fy * 3) / ppm.z);  // she went down: it slides up
+        floor.material.opacity = 0.14 * (1 - up * 0.25) * (1 - air * 0.55) * (1 - Math.hypot(fx, fy) * 0.12)
+            * (1 - Math.min(1, pose.lift / 0.012) * 0.6);
+        if (pixel && artPx) pixel.setDitherShift(pose.bob / artPx);
+        face?.breathe(reduced ? 0 : up);                                   // eyes a touch brighter at the top
 
         const follow = !reduced && !drag.active && performance.now() - look.lastMove < 3000;
         let yaw = 0, pitch = 0;
@@ -510,10 +547,41 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
                 addModelRot(bone, mq, 0, C(a.b, -0.3, 0.6) * w, C(a.s, -0.25, 0.9) * w * (side === 'L' ? 1 : -1));
             }
         }
+        // Ears (see `ears` above): driven by how fast she moves up or down, bob and flight together, so they lag
+        // her and wobble once when she stops. Rolled outward together: +z roll for earL (her +x side), -z for earR.
+        if (!reduced && bones.earL && bones.earR) {
+            const C = THREE.MathUtils.clamp;
+            const sink = C(pose.bobVel / (BOB_PX * 2.1), -1, 1) * 0.5 + C(pose.vy / 700, -1, 1) * 0.5; // + = going down
+            ears.v += ((sink * 0.16 - ears.a) * 60 - ears.v * 6) * dt;    // under-damped spring: a little flop
+            ears.a += ears.v * dt;
+            const roll = C(ears.a, -0.25, 0.25) * (busy ? 0.3 : 1);        // an ear_wiggle clip leads
+            for (const [bone, sign] of [[bones.earL, 1], [bones.earR, -1]]) {
+                saved.set(bone, bone.quaternion.clone());
+                addModelRot(bone, mq, 0, 0, roll * sign);
+            }
+        }
         if (style === 'pixel') pixel.render(); else renderer.render(scene, camera);
         readProbe(); // must be in the same task as render: after it, the browser may clear the drawing buffer
     }, frameGap);
 
+    const BOB_PX = 4; // her usual bob height (flight.ts), for how much the shadow changes
+    /** How many CSS px on screen one metre of floor under her is, sideways (x) and towards the camera (z). */
+    const _ppm = { x: 1, z: 1 };
+    function floorPxPerMetre() {
+        _v.copy(SHADOW_CENTRE).project(camera);
+        const ax = _v.x, ay = _v.y;
+        _v.set(SHADOW_CENTRE.x + 0.01, 0, SHADOW_CENTRE.z).project(camera);
+        _ppm.x = Math.max(1, ((_v.x - ax) / 0.01) * (viewH / 2));          // square canvas pixels, aspect is 1 in pixel art
+        _v.set(SHADOW_CENTRE.x, 0, SHADOW_CENTRE.z + 0.01).project(camera);
+        _ppm.z = Math.max(1, ((ay - _v.y) / 0.01) * (viewH / 2));
+        return _ppm;
+    }
+    /** Where her shadow's centre is on screen (window CSS px), e.g. for dust when she lands. */
+    function floorSpot() {
+        const r = renderer.domElement.getBoundingClientRect();
+        _v.copy(SHADOW_CENTRE).project(camera);
+        return { x: r.left + ((_v.x + 1) / 2) * r.width, y: r.top + ((1 - _v.y) / 2) * r.height };
+    }
     /** Body pose from the scroll journey: { spin (turns), lean, tip (radians), lift (metres), follow (0..1) }. */
     function setPose(next) { Object.assign(pose, next); }
 
@@ -565,7 +633,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     }
 
     return {
-        dispose, react, resize, setPose, setTravelling, think, attend, pointAt, setSleepAllowed, hitTest, lookAt, setFps, setLowPower,
+        dispose, react, resize, setPose, floorSpot, setTravelling, think, attend, pointAt, setSleepAllowed, hitTest, lookAt, setFps, setLowPower,
         setStyle,
         /** Pixel mode: CSS pixels per art pixel, so a host can move her in whole art pixels. 0 in 3D. */
         pixelSize: () => artPx,

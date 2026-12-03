@@ -22,7 +22,9 @@ export interface MimiStage {
   pointAt(el: Element): boolean;
   setSleepAllowed(on: boolean): void;
   /** spin in turns; lean/tip in radians; lift in metres; vx/vy her speed on screen (px/s, swings her arms); moving = flying. */
-  setPose(pose: Partial<{ spin: number; lean: number; tip: number; lift: number; follow: number; vx: number; vy: number; moving: boolean }>): void;
+  /** Her shadow's centre on screen (window CSS px). */
+  floorSpot(): { x: number; y: number };
+  setPose(pose: Partial<{ spin: number; lean: number; tip: number; lift: number; bob: number; bobVel: number; air: number; follow: number; vx: number; vy: number; moving: boolean }>): void;
   /** True when this window point is on her body (raycast against her meshes). */
   hitTest(clientX: number, clientY: number): boolean;
   /** Her look: '3d' (default) or 'pixel' (pixel art drawn from the same live body). */

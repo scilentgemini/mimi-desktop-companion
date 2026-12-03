@@ -19,6 +19,7 @@ export function createFace(model, { reduced = false } = {}) {
     /* ---------- glow ---------- */
     const glow = { value: 0, target: 1, pulse: 0 };
     const uGlow = { value: 0 };
+    let breath = 0; // -1..1 with her bob: eyes a touch brighter as she rises, dimmer as she sinks
     const eyeBones = mesh.skeleton.bones
         .map((b, i) => (/^eye[LR]$/.test(b.name) ? i : -1))
         .filter((i) => i >= 0);
@@ -76,7 +77,8 @@ export function createFace(model, { reduced = false } = {}) {
         glow.value = THREE.MathUtils.damp(glow.value, glow.target, 3, dt);
         glow.pulse += dt;
         const pulse = glow.target > 1.05 ? 0.25 * Math.sin(glow.pulse * 4.5) : 0;
-        if (!morphs) { uGlow.value = glow.value + pulse; return; }
+        const breathe = 1 + 0.18 * breath;
+        if (!morphs) { uGlow.value = (glow.value + pulse) * breathe; return; }
 
         let b = 0;
         if (blinkT >= 0) { blinkT += dt; b = blinkCurve(blinkT); if (blinkT > 0.3) blinkT = -1; }
@@ -90,7 +92,7 @@ export function createFace(model, { reduced = false } = {}) {
         set('happy', expr.happy);
         set('wide', expr.wide * (1 - shut));
         // Eyes dim as the lids close, so a blink reads even on the off-white stone.
-        uGlow.value = (glow.value + pulse) * (1 - 0.85 * shut) * (1 - 0.3 * expr.happy);
+        uGlow.value = (glow.value + pulse) * breathe * (1 - 0.85 * shut) * (1 - 0.3 * expr.happy);
     }
 
     return {
@@ -108,6 +110,7 @@ export function createFace(model, { reduced = false } = {}) {
         smile(on) { if (on && !smiling) smileT = 0; smiling = on; },
         /** Glow brightness: 1 normal, ~0.25 asleep, ~1.4 pulsing while thinking. */
         glow(v) { glow.target = v; },
+        breathe(v) { breath = v; },
         sleepy(on) { droopTarget = on ? 0.62 : 0; },
         /** Heavy lids as a dial: 0 = wide awake, 1 = the sleepy droop. For a mood that tires gradually. */
         drowsy(v) { droopTarget = 0.62 * Math.min(1, Math.max(0, v)); },

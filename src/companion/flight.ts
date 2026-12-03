@@ -12,6 +12,8 @@ export type FlightFrame = {
   x: number; // her centre, window pixels
   y: number;
   bob: number; // extra vertical offset in px for the hover bob (kept apart so it never drifts her)
+  bobVel: number; // how fast the bob moves, px/s (+ = down): her ears trail it
+  air: number; // 0 = hovering at her usual height, 1 = lifted right up (held, or flung hard): her shadow shrinks
   lean: number; // radians, banking into the direction of travel
   tip: number; // radians, nose down when diving, up when climbing
   spin: number; // turns, a slight turn of the whole body toward where she's going
@@ -42,6 +44,7 @@ export class Flight {
   private lean = 0;
   private tip = 0;
   private spin = 0;
+  private air = 0;
 
   constructor(x: number, y: number) {
     this.x = this.tx = x;
@@ -146,8 +149,15 @@ export class Flight {
     const ampTarget = this.mode === 'held' ? 0 : asleep ? 2 : 4;
     this.bobAmp += (ampTarget - this.bobAmp) * (1 - Math.exp(-2.5 * dt)); // ~1 s to settle or start again
     const bob = Math.sin(this.t * 2.1) * this.bobAmp;
+    const bobVel = Math.cos(this.t * 2.1) * 2.1 * this.bobAmp * (asleep ? 0.55 : 1);
 
-    return { x: this.x, y: this.y, bob, lean: this.lean, tip: this.tip, spin: this.spin, vx: this.vx, vy: this.vy, mode: this.mode, landed };
+    // Height off her "ground": picked up = all the way up; flung = up with the speed, sinking back as air slows
+    // her. Rises quickly (you lift her) and comes down slower, so the shadow grows back as she lands.
+    const speed = Math.hypot(this.vx, this.vy);
+    const airTarget = this.mode === 'held' ? 1 : this.mode === 'thrown' ? Math.min(1, 0.35 + speed / 900) : 0;
+    this.air += (airTarget - this.air) * (1 - Math.exp(-(airTarget > this.air ? 8 : 3) * dt));
+
+    return { x: this.x, y: this.y, bob, bobVel, air: this.air, lean: this.lean, tip: this.tip, spin: this.spin, vx: this.vx, vy: this.vy, mode: this.mode, landed };
   }
 
   private clampX(x: number) {

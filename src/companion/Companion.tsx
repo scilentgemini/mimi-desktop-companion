@@ -85,6 +85,27 @@ function unreachable(e: unknown): string {
   return why.slice(0, 80);
 }
 
+/**
+ * Pixel style: a little puff of dust when she lands after a throw or a long trip, kicked out sideways from her
+ * shadow. Square chunks a whole number of art pixels big, moving in 4 frames (steps) like hand-drawn pixel art.
+ * Plain DOM, not three.js: it lives on the desktop under her, and is gone in under half a second.
+ */
+function kickDust(x: number, y: number, art: number) {
+  const layer = document.getElementById('dust');
+  if (!layer || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const snap = (v: number) => Math.round(v / art) * art;
+  for (let i = 0; i < 6; i++) {
+    const side = i % 2 ? 1 : -1, n = Math.floor(i / 2);                 // three each side, near ones low and big
+    const bit = document.createElement('i');
+    const size = art * (n === 0 ? 5 : 4);
+    bit.style.cssText = `left:${snap(x + side * (12 + n * 8)) - size / 2}px;top:${snap(y - n * art * 2) - size / 2}px;` +
+      `width:${size}px;height:${size}px;--dx:${snap(side * (18 + n * 10))}px;--dy:${snap(-(4 + n * 5))}px;` +
+      `animation-delay:${n * 30}ms;background:${n === 1 ? '#cbc2d1' : '#e2dce6'}`;
+    bit.addEventListener('animationend', () => bit.remove());
+    layer.appendChild(bit);
+  }
+}
+
 export function Companion() {
   const mimi = useMimi();
   const brain = useReplyBrain();
@@ -118,6 +139,7 @@ export function Companion() {
     press: null as null | { x: number; y: number; ox: number; oy: number; moved: boolean },
     thrown: false,
     travelling: false,
+    longTrip: false, // this trip was long enough for the travel clip: she kicks up dust when she lands
     orderedUntil: 0,
     cursorAt: 0, // when the cursor last moved
     lastTalkAt: Date.now(), // last time you two talked (either side started it): no chatter right after launch
@@ -770,7 +792,9 @@ export function Companion() {
       // blurred by the compositor. (Snapping to whole *art* pixels instead looked steppy.)
       const grid = stageRef.current?.pixelSize() ? 1 / (window.devicePixelRatio || 1) : 0;
       const snap = (v: number) => (grid ? Math.round(v / grid) * grid : v);
-      if (body) body.style.transform = `translate3d(${snap(f.x - SIZE / 2)}px, ${snap(f.y - SIZE / 2 + f.bob)}px, 0)`;
+      const top = snap(f.y - SIZE / 2 + f.bob);
+      const bobbed = top - snap(f.y - SIZE / 2); // the bob as it actually landed on screen: her shadow undoes exactly this
+      if (body) body.style.transform = `translate3d(${snap(f.x - SIZE / 2)}px, ${top}px, 0)`;
       // Bubble beside her head, on the side with more room; kept on screen.
       const b = bubbleRef.current;
       if (b) {
@@ -782,11 +806,16 @@ export function Companion() {
       }
       const st = stageRef.current;
       if (st) {
-        st.setPose({ lean: f.lean, tip: f.tip, spin: f.spin, vx: f.vx, vy: f.vy, moving: f.mode !== 'hover' });
+        st.setPose({ lean: f.lean, tip: f.tip, spin: f.spin, bob: bobbed, bobVel: f.bobVel, air: f.air, vx: f.vx, vy: f.vy, moving: f.mode !== 'hover' });
         // Long trips get the "travel" clip (and its landing "settle"); short hops are just the lean.
         const far = flight.remaining();
-        if (!s.travelling && f.mode === 'fly' && far > 260) { s.travelling = true; st.setTravelling(true); }
+        if (!s.travelling && f.mode === 'fly' && far > 260) { s.travelling = s.longTrip = true; st.setTravelling(true); }
         if (s.travelling && (f.mode !== 'fly' || far < 70)) { s.travelling = false; st.setTravelling(false); }
+        if (f.landed && (s.thrown || s.longTrip) && st.pixelSize()) {
+          const spot = st.floorSpot();
+          kickDust(spot.x, spot.y - bobbed, st.pixelSize()); // her ground, not where the bob has her this frame
+        }
+        if (f.landed) s.longTrip = false;
         if (f.landed && s.thrown) { s.thrown = false; st.react('settle'); }
       }
       if (now - savedAt > 5000) {
@@ -969,6 +998,7 @@ export function Companion() {
   const visible = chatOpen || !!said || replying || earState === 'listening' || earState === 'loading' || earState === 'transcribing';
   return (
     <>
+      <div id="dust" aria-hidden="true" />
       <div ref={bodyRef} className="mimi-body" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
         <MimiView className="stage" onStage={onStage} onPoke={() => {}} dragSpin={false} />
       </div>
