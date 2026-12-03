@@ -1,6 +1,7 @@
 # Push to the `release` branch (git push origin main:release) to make a release: both installers are built,
 # smoke-tested and attached to a DRAFT GitHub Release named after the version in package.json. Nothing is public
-# until you press Publish on the Releases page. Pushing again with the same version updates that draft.
+# until you press Publish on the Releases page. Pushing again with the same version updates that draft; once a
+# version is published it's never changed, and the run stops until package.json has a new version.
 name: Release
 
 on:
@@ -26,6 +27,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Make sure this version isn't published yet
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="v$(node -p "require('./package.json').version")"
+          # A published release is never changed: its installers stay what people downloaded. A draft may be updated.
+          if [ "$(gh release view "$VERSION" --json isDraft -q .isDraft 2>/dev/null)" = "false" ]; then
+            echo "::error::$VERSION is already published. Set a new version in package.json (e.g. 0.1.1), push to main, then push to release again."
+            exit 1
+          fi
       - run: npm ci
       - name: Build the installer
         run: npm run dist -- --publish never
