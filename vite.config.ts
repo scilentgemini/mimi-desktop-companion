@@ -8,4 +8,6 @@ export default defineConfig({
   plugins: [react()],
   // Her own port, so she can run next to her lab (`mimi`, on 5173) without either one moving.
   server: { port: 5180 },
+  // Two pages: her body (index.html) and the Settings window (settings.html, src/settings/).
+  build: { rollupOptions: { input: { main: 'index.html', settings: 'settings.html' } } },
 })

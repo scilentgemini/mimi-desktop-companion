@@ -1,4 +1,4 @@
-// Her settings, chosen from the menu-bar (tray) menu. The main process (electron/main.js) stores only the choice
+// Her settings, chosen in the Settings window (src/settings/) or the tray's quick switches. The main process (electron/main.js) stores only the choice
 // names in settings.json and sends them here whenever they change; what each choice *means* lives here, next to
 // the code that uses it. To add a choice: add it to the menu in main.js and give it a value below.
 
@@ -11,6 +11,7 @@ export type Settings = {
   personality: 'steady' | 'balanced' | 'impulsive';
   replies: 'careful' | 'normal' | 'playful';
   stayPut: boolean;
+  edges: boolean; // when she wanders, she keeps to the edges and corners of the screen (life.ts)
   showThoughts: boolean;
   noticeApps: boolean; // she knows which app you're using (name only); off by default
   allowed: string[]; // apps/sites you've said yes to opening ("app:spotify", "site:youtube.com")
@@ -23,7 +24,7 @@ export type Settings = {
 export const DEFAULT_SETTINGS: Settings = {
   style: '3d',
   brain: 'local', localModel: 'bonsai-2:4b',
-  size: 'medium', speed: 'normal', personality: 'balanced', replies: 'normal', stayPut: false, showThoughts: false, noticeApps: false,
+  size: 'medium', speed: 'normal', personality: 'balanced', replies: 'normal', stayPut: false, edges: false, showThoughts: false, noticeApps: false,
   allowed: [], speak: false, listen: false, listenHotkey: 'CommandOrControl+Shift+Enter', hearing: 'local',
 };
 

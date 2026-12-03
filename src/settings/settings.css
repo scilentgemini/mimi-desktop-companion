@@ -1,0 +1,112 @@
+@import '@fontsource-variable/plus-jakarta-sans';
+
+/* Mimi's Settings window. Same palette as her bubble (src/companion/desktop.css, from mauveine.tech). */
+:root {
+  --surface: #f7f6f3;
+  --side: #efede8;
+  --ink: #1d1a21;
+  --muted: #615b65;
+  --line: #d7d2cc;
+  --mauve: #8d029b;
+  --good: #2f7d4f;
+  --bad: #b3261e;
+  --font: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #1d1a21;
+    --side: #17151a;
+    --ink: #eeece8;
+    --muted: #a59fa9;
+    --line: #3a3540;
+    --mauve: #d26be0;
+    --good: #6fcf97;
+    --bad: #ff8a80;
+    color-scheme: dark;
+  }
+}
+
+html, body, #root { height: 100%; margin: 0; }
+body { background: var(--surface); color: var(--ink); font: 14px/1.45 var(--font); -webkit-font-smoothing: antialiased; user-select: none; }
+button, input { font: inherit; color: inherit; }
+
+.panel { display: flex; height: 100%; }
+
+/* Sidebar */
+nav { width: 170px; flex: none; padding: 18px 10px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+nav h1 { margin: 0 10px 12px; font-size: 17px; color: var(--mauve); }
+nav button { text-align: left; padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
+nav button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+nav button.on { background: var(--mauve); color: #fff; }
+
+/* Section */
+main { flex: 1; overflow-y: auto; padding: 20px 26px 28px; }
+h2 { margin: 0 0 14px; font-size: 20px; }
+h3 { margin: 0 0 6px; font-size: 14px; }
+h3 small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+h3.sub { margin-top: 22px; }
+.intro, .status { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+.status { margin-top: 18px; }
+.status b { color: var(--ink); font-weight: 600; }
+
+/* A label (+ hint) on the left, its control on the right */
+.row, .toggle { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.what { display: flex; flex-direction: column; min-width: 0; }
+.what small { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.how { flex: none; }
+.toggle { cursor: pointer; }
+.toggle.off { opacity: 0.5; cursor: default; }
+
+/* Segmented choice */
+.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.segmented button { padding: 5px 12px; border: 0; border-left: 1px solid var(--line); background: transparent; cursor: pointer; font-size: 13px; white-space: nowrap; }
+.segmented button:first-child { border-left: 0; }
+.segmented button.on { background: var(--mauve); color: #fff; }
+.segmented button:disabled { opacity: 0.4; cursor: default; }
+
+/* Stacked cards (a choice with a line of explanation each) */
+.cards { display: flex; flex-direction: column; gap: 8px; margin-bottom: 6px; }
+.cards button { display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: transparent; cursor: pointer; }
+.cards button b { font-weight: 600; }
+.cards button small { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.cards button.on { border-color: var(--mauve); box-shadow: inset 0 0 0 1px var(--mauve); }
+.cards button.on b { color: var(--mauve); }
+.cards button:disabled { opacity: 0.5; cursor: default; }
+
+/* Switch */
+input[type='checkbox'][role='switch'] {
+  appearance: none; flex: none; width: 38px; height: 22px; margin: 0; border-radius: 11px; background: var(--line);
+  position: relative; cursor: inherit; transition: background .15s;
+}
+input[type='checkbox'][role='switch']::after {
+  content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: transform .15s;
+}
+input[type='checkbox'][role='switch']:checked { background: var(--mauve); }
+input[type='checkbox'][role='switch']:checked::after { transform: translateX(16px); }
+
+/* Boxes (local model, Cloudflare key) */
+.box { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; }
+.box p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.box p.good, .box p.bad { margin: 0; }
+.fields { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.fields input { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; font: 13px ui-monospace, 'SF Mono', Consolas, monospace; user-select: text; }
+.fields input:focus { outline: 2px solid var(--mauve); outline-offset: 1px; }
+.buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.buttons button, .allowed button { padding: 6px 13px; border: 1px solid var(--line); border-radius: 8px; background: transparent; cursor: pointer; font-size: 13px; }
+.buttons button:hover, .allowed button:hover { border-color: var(--ink); }
+.buttons .primary { background: var(--mauve); border-color: var(--mauve); color: #fff; }
+.buttons .danger { color: var(--bad); }
+.buttons button:disabled { opacity: 0.4; cursor: default; }
+.buttons span { font-size: 12px; }
+.good { color: var(--good); }
+.bad { color: var(--bad); }
+.progress { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.progress i { display: block; height: 100%; background: var(--mauve); transition: width .4s; }
+
+/* Allowed apps and sites */
+.allowed { list-style: none; margin: 0; padding: 0; }
+.allowed li { display: flex; align-items: center; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.allowed li small { color: var(--muted); margin-left: 6px; }
+.allowed li.all { justify-content: flex-end; border-bottom: 0; }

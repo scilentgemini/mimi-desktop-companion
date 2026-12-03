@@ -31,7 +31,7 @@ export type Desk = {
   ollamaStatus(): Promise<{ running: boolean; hasModel: boolean }>;
   /** First launch: she asks which brain you'd like (Welcome.tsx). */
   onWelcome: On<void>;
-  /** keyWindow: the Cloudflare key window opened (no key saved yet). */
+  /** keyWindow: Settings opened at Brain for a Cloudflare key (none saved yet). */
   welcome(choice: 'cloudflare' | 'local' | 'tiny'): Promise<{ ok: boolean; keyWindow?: boolean }>;
   /** Opens ollama.com/download in your browser. */
   getOllama(): void;
@@ -69,7 +69,7 @@ export type Desk = {
   showNow(): void;
   /** "Quiet for 1 hour": the time it ends (ms), or 0 when not quiet. */
   onQuiet: On<number>;
-  /** Low power (automatic): on battery, macOS Low Power Mode or running hot. `why` is shown in the tray. */
+  /** Low power (automatic): on battery, macOS Low Power Mode or running hot. `why` is shown in Settings → Look. */
   onPower: On<{ low: boolean; why: string }>;
   release(): void;
 };

@@ -18,6 +18,7 @@ export type LifeInput = {
   flying: boolean; // still on her way somewhere
   screen: { w: number; h: number; pad: number };
   stayPut: boolean;
+  edges: boolean; // "Keep near the edges": she only wanders along the screen's edges and corners
   engaged: boolean;
 };
 /** What the body should do now. */
@@ -26,6 +27,7 @@ export type Step = { go?: { x: number; y: number; speed: number }; clip?: Clip; 
 export type Thought = { action: Action | 'nap' | 'busy'; drives: Wants['drives']; probs: Choice['probs'] | null; since: number };
 
 const COLS = 4, ROWS = 3; // the screen as 12 areas, each remembering when she was last there
+const EDGE_BAND = 40; // "keep near the edges": how far in from her closest allowed spot she may stop (px)
 const NEAR_PX = 320;
 const SWITCH_IF_BETTER = 0.35; // drop what she's doing if something else suddenly appeals this much more
 const WANTS_KEY = 'mimi-wants';
@@ -109,12 +111,7 @@ export class Life {
     switch (action) {
       case 'explore': {
         begin(true);
-        // One of the three areas she's seen least recently, a random spot inside it.
-        const order = this.visited.map((t, i) => [t, i]).sort((a, b) => a[0] - b[0]).slice(0, 3);
-        const i = order[Math.floor(Math.random() * order.length)][1];
-        const cx = i % COLS, cy = Math.floor(i / COLS);
-        const x = ((cx + 0.15 + Math.random() * 0.7) / COLS) * w, y = ((cy + 0.15 + Math.random() * 0.7) / ROWS) * h;
-        return { go: { x, y, speed } };
+        return { go: { ...this.exploreSpot(w, h, pad, s.edges), speed } };
       }
       case 'approach': {
         begin(true);
@@ -147,6 +144,25 @@ export class Life {
         begin(false, (6 + 10 * (1 - e)) * 1000 * (0.7 + Math.random() * 0.6));
         return {};
     }
+  }
+
+  /**
+   * Somewhere to wander to: one of the three areas she's seen least recently, a random spot inside it.
+   * With `edges`, only areas on the screen's border count, and the spot is pushed against that border (a top-row
+   * area: near the top; a corner: into the corner), so she stays out of the middle of your work.
+   */
+  exploreSpot(w: number, h: number, pad: number, edges: boolean): { x: number; y: number } {
+    const onBorder = (i: number) => { const cx = i % COLS, cy = Math.floor(i / COLS); return cx === 0 || cx === COLS - 1 || cy === 0 || cy === ROWS - 1; };
+    const order = this.visited.map((t, i) => [t, i]).filter(([, i]) => !edges || onBorder(i)).sort((a, b) => a[0] - b[0]).slice(0, 3);
+    const i = order[Math.floor(Math.random() * order.length)][1];
+    const cx = i % COLS, cy = Math.floor(i / COLS);
+    let x = ((cx + 0.15 + Math.random() * 0.7) / COLS) * w, y = ((cy + 0.15 + Math.random() * 0.7) / ROWS) * h;
+    if (edges) {
+      const band = () => Math.random() * EDGE_BAND;
+      if (cx === 0) x = pad + band(); else if (cx === COLS - 1) x = w - pad - band();
+      if (cy === 0) y = pad + band(); else if (cy === ROWS - 1) y = h - pad - band();
+    }
+    return { x: Math.max(pad, Math.min(w - pad, x)), y: Math.max(pad, Math.min(h - pad, y)) };
   }
 
   private context(s: LifeInput): Context {

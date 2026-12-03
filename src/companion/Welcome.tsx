@@ -1,11 +1,11 @@
 // First launch: Mimi asks, in her own bubble, which brain you'd like. Shown once (main.js keeps `welcomed`).
 //
-//   cloudflare      → the key window opens; she uses it once a working key is saved
+//   cloudflare      → Settings opens at Brain; she uses Cloudflare once a working key is saved there
 //   on this computer → Ollama + her model. No commands to type: if Ollama is missing she opens its download page,
 //                      and once it's running she downloads her model herself, with progress in the bubble
 //   keep me company  → her own tiny brain: she's a small companion, chat stays very simple
 //
-// Every choice can be changed later in the menu-bar icon → Brain. Leaving halfway ("on this computer" but Ollama
+// Every choice can be changed later in Settings → Brain. Leaving halfway ("on this computer" but Ollama
 // never installed) doesn't count as chosen: she asks again next launch.
 
 import { useEffect, useState } from 'react';
@@ -33,9 +33,9 @@ export function Welcome({ onDone }: { onDone: () => void }) {
     setStep({
       kind: 'bye',
       line: choice === 'tiny'
-        ? "okay! i'll just keep you company. you can give me a bigger brain anytime from the menu bar."
+        ? "okay! i'll just keep you company. you can give me a bigger brain anytime in settings."
         : r.keyWindow
-          ? "paste your cloudflare key in the window that just opened, and i'll start using it!"
+          ? "paste your cloudflare key in the settings window that just opened, and i'll start using it!"
           : "got it! i'm using your cloudflare key. talk to me anytime ✨",
     });
   };

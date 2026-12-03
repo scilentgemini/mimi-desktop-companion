@@ -43,7 +43,7 @@ function wavBase64(audio: Float32Array): string {
 // what's new here is a body that flies (flight.ts), drives that decide what she does (src/brain/drives.ts,
 // played by life.ts) and OS senses (electron/main.js).
 
-// Size, speed, impulsiveness and reply style come from the tray menu: see settings.ts.
+// Size, speed, impulsiveness and reply style come from her Settings window: see settings.ts.
 const AWAY_SEC = 5 * 60; // no input on the computer this long = you're away
 const TYPE_MS = 22; // per letter when she "types" an answer that arrived all at once (the local model's)
 const FORGET_CHAT_MS = 3 * 60_000; // a new conversation after this long without one
@@ -79,7 +79,7 @@ const inside = (r: DOMRect, x: number, y: number, m = 6) => x >= r.left - m && x
 /** Why her picked brain couldn't answer, in a few words for the note under the chat. */
 function unreachable(e: unknown): string {
   const why = String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
-  if (/no Cloudflare key/i.test(why)) return 'no Cloudflare key saved: Tray → Brain → Cloudflare key…';
+  if (/no Cloudflare key/i.test(why)) return 'no Cloudflare key saved: Settings → Brain';
   if (/refused/i.test(why)) return 'Cloudflare refused the key';
   if (/fetch failed|timeout|aborted|ENOTFOUND|network/i.test(why)) return "Cloudflare couldn't be reached";
   if (/ollama/i.test(why)) return 'local model not running';
@@ -207,7 +207,7 @@ export function Companion() {
       else act.current.say("hmm? i didn't catch that.", { force: true });
     },
     muted: () => !!window.speechSynthesis?.speaking, // never hear herself
-    // Your sentence → text, with the engine you chose (Tray → Hearing). Throwing means "use Vosk's text".
+    // Your sentence → text, with the engine you chose (Settings → Voice → Hearing). Throwing means "use Vosk's text".
     transcribe: async (audio) => {
       const how = act.current.hearing();
       if (how === 'local') return transcribe(audio, act.current.whisperProgress);
@@ -503,7 +503,7 @@ export function Companion() {
     const cantKeepNote = !couldKeep && looksLikeKeeping(message)
       ? picked !== engines.tiny
         ? `nothing was saved: ${whyNot || 'her brain couldn\'t be reached'} (her little brain can't keep reminders or notes)`
-        : 'nothing was saved: her little brain can\'t keep reminders or notes. Tray → Brain → Local model or Cloudflare'
+        : 'nothing was saved: her little brain can\'t keep reminders or notes. Settings → Brain'
       : '';
     if (id !== talkRef.current) return;
     // A command: she does it (or asks first) and says so; no chatty model reply needed. Anything kept from the
@@ -582,7 +582,8 @@ export function Companion() {
         flight.goTo(x, innerHeight - s.pad, 420 * s.speed);
       } else if (a.move === 'explore') {
         obey(8_000);
-        flight.goTo(s.pad + Math.random() * (innerWidth - 2 * s.pad), s.pad + Math.random() * (innerHeight - 2 * s.pad), 420 * s.speed);
+        const spot = life.exploreSpot(innerWidth, innerHeight, s.pad, s.settings.edges);
+        flight.goTo(spot.x, spot.y, 420 * s.speed);
       }
     }
   };
@@ -680,7 +681,7 @@ export function Companion() {
     if (bodyRef.current) bodyRef.current.style.cursor = s.press?.moved ? 'grabbing' : onHer ? 'grab' : '';
   };
 
-  /** New choices from the tray: applied live, nothing reloads. */
+  /** New choices from Settings or the tray: applied live, nothing reloads. */
   const applySettings = (next: Settings) => {
     const was = s.settings;
     s.settings = next;
@@ -959,7 +960,7 @@ export function Companion() {
       const step = life.tick({
         now, mood: mood.mood, asleep: mood.asleep, focus: s.focus, idleSec: s.idle, cursor: s.cursor,
         at: { x: flight.x, y: flight.y }, flying: flight.mode === 'fly',
-        screen: { w: innerWidth, h: innerHeight, pad: s.pad }, stayPut: s.settings.stayPut || now < s.quietUntil, engaged,
+        screen: { w: innerWidth, h: innerHeight, pad: s.pad }, stayPut: s.settings.stayPut || now < s.quietUntil, edges: s.settings.edges, engaged,
       });
       if (step?.go) flight.goTo(step.go.x, step.go.y, step.go.speed * s.speed);
       if (step?.clip) {

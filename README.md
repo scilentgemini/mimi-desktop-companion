@@ -47,8 +47,8 @@ form: every report helps.
 
 The first time she starts, she asks in her speech bubble which brain to use: **Cloudflare** (fast, online, your
 own free key), **on this computer** (private: she helps you install Ollama, then downloads her model herself), or
-**just keep me company** (her own tiny brain: simple chat). You can change it anytime from the menu-bar icon →
-**Brain**; the sections below explain each in more detail. Everything else works straight away.
+**just keep me company** (her own tiny brain: simple chat). You can change it anytime in **Settings → Brain**
+(menu-bar icon → Settings…); the sections below explain each in more detail. Everything else works straight away.
 
 ## Requirements (to run from source)
 - **macOS** or **Windows 10/11**
@@ -98,12 +98,13 @@ includes a free daily allowance). Your chats and what she remembers about you ar
 3. **Create an API token:** on the Workers AI page click **Use REST API → Create a Workers AI API Token**. The form
    is already filled in (Workers AI: Read and Edit, your account), so just click **Create API Token** and **copy**
    the token. Cloudflare shows it only once.
-4. **Give it to Mimi:** tray → **Brain → Cloudflare**. A small window opens: paste the Account ID and the token and
-   click **Check & save**. She checks the key with one tiny real call, then switches to Cloudflare.
+4. **Give it to Mimi:** menu-bar icon → **Settings… → Brain**. Paste the Account ID and the token under
+   *Cloudflare key* and click **Check & save**. She checks the key with one tiny real call; then pick **Cloudflare**
+   above it.
 
 The token is stored **encrypted** on your computer (with your system's keychain), used only by the app itself and
-never by her page, and never leaves your computer except to Cloudflare. *Tray → Brain → Cloudflare key… → Remove
-key* deletes it and switches her back to the local model. The same key also works for *Hearing → Cloudflare*.
+never by her page, and never leaves your computer except to Cloudflare. *Settings → Brain → Remove key* deletes it
+and switches her back to the local model. The same key also works for *Settings → Voice → Hearing → Cloudflare*.
 
 Without either, Mimi still chats with **her own little brain**: a tiny network trained from scratch just for her.
 It's charming, but much less clever.
@@ -133,31 +134,24 @@ Her moods change through the day: livelier in the morning, sleepier late at nigh
 her. Clicks elsewhere on the screen go straight through to your other apps; only Mimi and her bubble catch the mouse.
 
 ## Settings
-Click her icon in the menu bar / tray:
+Click her icon in the menu bar / tray. The menu has what you use every day: **Talk to Mimi**, **Call her over**,
+**Talk to her (voice)**, **Quiet for 1 hour** (for calls, screen sharing or presenting: she won't start
+conversations, wander or fly over, but reminders you set still show), **Hide for 1 hour** (she's gone, and comes back
+early for a reminder or when you call her), two quick switches (**Stay put**, **Pixel style**), **Settings…** and
+**Goodbye, Mimi** (quit).
 
-| Setting | Choices |
+Everything else is in the **Settings** window, with a line under each choice saying what it does:
+
+| Section | What's there |
 |---|---|
-| **Style** | 3D · Pixel art (her live 3D body, redrawn as a crisp pixel-art sprite) |
-| **Brain** | Local model (Ollama) · Cloudflare (your own key, sends your chats) · Her own little brain · **Cloudflare key…** |
-| **Size** | Small · Medium · Large |
-| **Speed** | Calm · Normal · Zippy |
-| *Low power* (shown, not a setting) | **automatic**: on battery, in macOS Low Power Mode or when the Mac runs hot, she's drawn about half as often and at normal (1×) resolution: roughly a third less CPU. Back to full smoothness when you plug in. |
-| **Personality** | Predictable · Balanced · Impulsive |
-| **Replies** | Careful · Normal · Playful |
-| **Summon shortcut** | a few options, or none |
-| **Her memory** | open her memory file · open her action log · forget everything · forget apps & sites she may open |
-| **Listen for "mimi"** | off by default; keeps the microphone on so you can say "mimi, …" (paused while she's hidden, quiet, in a call app, or you're away) |
-| **Talk shortcut** | the tap-to-talk shortcut, or none |
-| **Hearing** | who turns your spoken sentence into text: **On this computer (Whisper)** (default), **Cloudflare** (your own key, sends what you say), or **Basic** (fastest, least accurate) · **Cloudflare key…** |
-| **Speak her replies** | off by default; reads her lines out loud with a system voice (never while quiet or in a call app) |
-| **Notice which app I'm using** | off by default; when on, she knows the name of the app in front (nothing else) |
-| **Stay put** | she stays in her spot (still floating gently); she only moves when you drag her or call her |
-| **Show her thoughts** | a small card with what she wants, what she's doing, and why |
+| **Look** | Style (3D · Pixel art) · Size · Personality (Predictable · Balanced · Impulsive) · whether *low power* is on. Low power is **automatic**: on battery, in macOS Low Power Mode or when the Mac runs hot, she's drawn about half as often and at normal (1×) resolution, roughly a third less CPU |
+| **Movement** | Speed (Calm · Normal · Zippy) · **Stay put** (she stays in her spot, still floating gently; *Call her over* still brings her) · **Keep near the edges** (when she wanders, she keeps to the edges and corners of your screen) |
+| **Brain** | On this computer (Ollama) · Cloudflare (your own key, sends your chats) · Her own little brain. Your **Cloudflare key** (check & save, remove) and the **local model** (get Ollama, download her model, no commands to type) are right there · Replies (Careful · Normal · Playful) |
+| **Voice** | Speak her replies (system voice, never while quiet or in a call app) · Listen for "mimi" (keeps the microphone on; paused while she's hidden, quiet, in a call app, or you're away) · Hearing (On this computer (Whisper) · Cloudflare · Basic) · Talk shortcut · Summon shortcut |
+| **Privacy & memory** | Notice which app I'm using (the app's name only) · the apps and sites she may open, each removable · open her memory file · open her action log · forget everything |
+| **General** | Start at login · Show her thoughts (a small card with what she wants, what she's doing, and why) · version |
 
-Also there: **Talk to Mimi**, **Call her over**, **Quiet for 1 hour** (for calls, screen sharing or presenting: she
-won't start conversations, wander or fly over, but reminders you set still show), **Hide for 1 hour** (she's gone,
-and comes back early for a reminder or when you call her), and **Goodbye, Mimi** (quit). Your choices are saved and kept
-between restarts.
+Your choices are saved and kept between restarts.
 
 ## Privacy
 Mimi runs entirely on your computer and sends nothing anywhere.
@@ -170,15 +164,15 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   (e.g. "Figma"), never window titles or contents. On a Mac this uses the built-in `lsappinfo` tool and needs no
   permission. Turn it off and she forgets which app you were in.
 - **Her chat** goes only to the language model on your own machine (Ollama, at `localhost`), or to her own little
-  brain, unless you pick *Brain → Cloudflare* (below).
+  brain, unless you pick *Settings → Brain → Cloudflare* (below).
 - **What she remembers about you** (your name, what you told her, notes, to-dos, reminders) is a plain file,
-  `memory.json`, in the app's data folder. Open it any time from Tray → Her memory, or wipe it with
+  `memory.json`, in the app's data folder. Open it any time from Settings → Privacy & memory, or wipe it with
   **Forget everything**. Her mood, wants, position and your settings live in the same folder:
   `~/Library/Application Support/Mimi` on a Mac, `%APPDATA%\Mimi` on Windows. Delete it to give her a fresh start.
 - **What she can do on your computer** is a fixed list: open apps and websites, search the web (DuckDuckGo), play,
   pause or skip music, change the volume, check the battery. Nothing else: no files, no messages, no purchases, no
   settings, no commands. She asks before opening an app or website the first time; every action is written to
-  `actions.log` (Tray → Her memory → Open her action log).
+  `actions.log` (Settings → Privacy & memory → Open action log).
 - **Her voice** uses your system's built-in voices, so nothing is sent anywhere.
 - **Her ears** (only if you use voice): speech is recognised on your computer with [Vosk](https://alphacephei.com/vosk).
   The first time, she downloads its English model once (~40 MB, from the Vosk project) into her data folder. Nothing
@@ -191,14 +185,14 @@ Mimi runs entirely on your computer and sends nothing anywhere.
 - **Cloudflare hearing (optional):** if you choose *Hearing → Cloudflare*, the sentence you speak (never the
   "mimi" listening) is sent to Cloudflare Workers AI (`whisper-large-v3-turbo`, listed with zero data retention),
   using **your own** Cloudflare account. You paste the Account ID and an API token (Workers AI template) into
-  *Hearing → Cloudflare key…*; it's checked with one tiny real call, stored **encrypted** with your system keychain
+  *Settings → Brain → Cloudflare key*; it's checked with one tiny real call, stored **encrypted** with your system keychain
   in her data folder, and used only by the app's main process. It's never in the code. Costs are billed to your
   Cloudflare account (about $0.0005 per minute of speech at the time of writing).
-- **Cloudflare brain (optional):** if you choose *Brain → Cloudflare*, each message you send her goes to
+- **Cloudflare brain (optional):** if you choose *Settings → Brain → Cloudflare*, each message you send her goes to
   Cloudflare Workers AI (`llama-3.3-70b-instruct-fp8-fast`, listed with zero data retention) with your own key,
   **together with** her persona, your last few messages, what she remembers about you (name, facts, open to-dos,
   upcoming reminders) and, if you turned it on, the name of the app you're in. That's how she can answer like
-  she knows you. The same key window and encrypted storage are used as for hearing; *Remove key* switches her
+  she knows you. The same key and encrypted storage are used as for hearing; *Remove key* switches her
   back to the local model.
 - **She only speaks up when it suits you:** never while you're typing, not late at night, at most a few times a day.
 
@@ -207,7 +201,7 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   downloaded. Start Ollama (`brew services start ollama` on a Mac, or open the Ollama app) and run
   `ollama pull bonsai-2:4b`.
 - **Her bubble says "her own little brain (no Cloudflare key saved…)" or "(Cloudflare refused the key)".** Open
-  *Tray → Brain → Cloudflare key…* and save a token made with the Workers AI template. "(Cloudflare couldn't be
+  *Settings → Brain → Cloudflare key* and save a token made with the Workers AI template. "(Cloudflare couldn't be
   reached)" means no internet: she answers with her own brain until it's back.
 - **"skip" or "pause" doesn't work.** On a Mac she controls Spotify or the Music app; macOS asks once whether she may
   control it. If you said no, allow it in System Settings → Privacy & Security → Automation.
@@ -219,7 +213,7 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   listens to the next sentence, and does nothing if it isn't a request. Turn *Listen for "mimi"* off and use the
   talk shortcut if it happens too often.
 - **The shortcut does nothing.** Another app may already use it. Pick a different one under
-  Tray → Summon shortcut; the menu tells you when one is taken.
+  Settings → Voice → Summon shortcut; it tells you when one is taken.
 - **She's in the way.** Drag her somewhere else, turn on **Stay put**, or make her **Small**. In a meeting or
   presenting: **Quiet for 1 hour** or **Hide for 1 hour**. (She stays quiet by herself in call apps like Zoom when
   *Notice which app I'm using* is on, but she can't tell a call in a browser tab from browsing.)
@@ -229,7 +223,7 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   started fresh and moved the old one to `memory.broken.json` in the same folder. Nothing in it is lost: fix the
   typo and rename it back to `memory.json` while she's closed.
 - **She has something wrong about you** (a name, a fact). Just tell her: "my name is …", or "forget that …".
-  To start over completely: Tray → Her memory → **Forget everything** (this also clears the current chat).
+  To start over completely: Settings → Privacy & memory → **Forget everything** (this also clears the current chat).
 
 ## Build the app yourself
 ```bash

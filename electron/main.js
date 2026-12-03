@@ -42,7 +42,7 @@ let lastMenu = null; // the tray menu as last built (Electron can't read it back
 let hotkey = null; // the shortcut actually registered (null = none / taken by another app)
 
 // --- Settings -------------------------------------------------------------------------------------------------
-// Your choices from the tray, kept in the app's own data folder (~/Library/Application Support/mimi/settings.json
+// Your choices from the Settings window (and the tray's quick toggles), kept in the app's own data folder (~/Library/Application Support/mimi/settings.json
 // on a Mac, %APPDATA%\mimi\settings.json on Windows), so they survive restarts. Only choice *names* live here;
 // what "large" or "zippy" means is in src/companion/settings.ts. To add one: a list here + a value there.
 const CHOICES = {
@@ -52,12 +52,16 @@ const CHOICES = {
   speed: [['calm', 'Calm'], ['normal', 'Normal'], ['zippy', 'Zippy']],
   personality: [['steady', 'Predictable'], ['balanced', 'Balanced'], ['impulsive', 'Impulsive']],
   replies: [['careful', 'Careful'], ['normal', 'Normal'], ['playful', 'Playful']],
+  hearing: [['local', 'On this computer (Whisper)'], ['cloudflare', 'Cloudflare (sends what you say)'], ['basic', 'Basic (fastest, less accurate)']],
 };
+// On/off settings the Settings window may switch (anything else it sends is refused).
+const TOGGLES = ['stayPut', 'edges', 'speak', 'listen', 'noticeApps', 'showThoughts', 'startAtLogin'];
 const DEFAULTS = {
   style: '3d',
   brain: 'local', localModel: 'bonsai-2:4b',
   size: 'medium', speed: 'normal', personality: 'balanced', replies: 'normal',
   stayPut: false, showThoughts: false, hotkey: HOTKEYS[0], startAtLogin: false,
+  edges: false, // when she wanders, she keeps to the edges and corners of the screen (src/companion/life.ts)
   noticeApps: false, // off until you switch it on: she doesn't look at what you're doing unless you want her to
   allowed: [], // apps and sites you've said yes to once ("app:spotify", "site:youtube.com"); she asks before others
   speak: false, // read her replies out loud (system voice, offline)
@@ -93,6 +97,7 @@ function setSetting(key, value) {
     if (value) watchApps(); else stopWatchingApps();
   }
   send('settings', settings);
+  panelRefresh(); // an open Settings window shows the change too (it may have come from the tray)
   trayMenu(); // radio marks and the shortcut shown next to "Talk to Mimi"
 }
 
@@ -214,6 +219,7 @@ function checkPower() {
   if (why === power.why) return;
   power = { low: !!why, why };
   send('power', power);
+  panelRefresh();
   if (tray) trayMenu();
 }
 function watchPower() {
@@ -329,7 +335,7 @@ ipcMain.handle('mimi:welcome', (_e, choice) => {
   let keyWindow = false;
   if (choice !== 'cloudflare') setSetting('brain', choice);
   else if (cfRead()) setSetting('brain', 'cloudflare');
-  else { keyFor = 'brain'; openKeyWindow(); keyWindow = true; } // picked once a working key is saved
+  else { keyFor = 'brain'; openSettings('brain'); keyWindow = true; } // picked once a working key is saved there
   setSetting('welcomed', true);
   return { ok: true, keyWindow };
 });
@@ -380,7 +386,7 @@ function warmUp() {
     .catch(() => {}); // no Ollama: she'll fall back to her own brain when you talk to her
 }
 
-// --- Which app you're using (opt-in: Tray → "Notice which app I'm using") -----------------------------------------
+// --- Which app you're using (opt-in: Settings → Privacy & memory → "Notice which app I'm using") ----------------
 // Only the app's NAME and id ("Visual Studio Code", com.microsoft.VSCode), never window titles or contents, and
 // only sent to her page, never anywhere else. Sent when it changes.
 //   macOS: the built-in `lsappinfo` tool, no permission needed, ~6 ms a check, every 2 s.
@@ -605,7 +611,7 @@ async function downloadVoiceModel() {
 ipcMain.handle('mimi:mic-access', async () => (process.platform === 'darwin' ? systemPreferences.askForMediaAccess('microphone') : true));
 
 // --- Cloudflare Workers AI (optional hearing) -------------------------------------------------------------------
-// Your own Cloudflare account and token, typed into a small window (Tray → Hearing → Cloudflare key…), never in the
+// Your own Cloudflare account and token, typed into Settings → Brain (the settings window), never in the
 // code. Stored encrypted with the OS keychain (safeStorage) in her data folder, used only here in the main process:
 // the page never sees it. Only the sentence after "mimi" (or a tap-to-talk sentence) is sent, never the listening.
 const CF_MODEL = '@cf/openai/whisper-large-v3-turbo';
@@ -662,8 +668,9 @@ ipcMain.handle('mimi:cf-save', async (_e, { accountId, token } = {}) => {
     return { ok: false, error: String(e?.message ?? e) };
   }
   writeFileSync(cfFile(), safeStorage.encryptString(JSON.stringify({ accountId, token })));
-  if (keyFor) setSetting(keyFor, 'cloudflare'); // you picked Cloudflare in the tray before there was a key
+  if (keyFor) setSetting(keyFor, 'cloudflare'); // you picked Cloudflare at the welcome before there was a key
   keyFor = null;
+  panelRefresh();
   trayMenu();
   return { ok: true };
 });
@@ -671,6 +678,7 @@ ipcMain.handle('mimi:cf-remove', () => {
   rmSync(cfFile(), { force: true });
   if (settings.hearing === 'cloudflare') setSetting('hearing', 'local');
   if (settings.brain === 'cloudflare') setSetting('brain', 'local');
+  panelRefresh();
   trayMenu();
   return true;
 });
@@ -731,18 +739,73 @@ ipcMain.handle('mimi:cf-transcribe', async (_e, wavBase64) => {
   if (typeof wavBase64 !== 'string' || wavBase64.length > 8_000_000) throw new Error('not audio');
   return cfWhisper(key, wavBase64, { vad_filter: true, initial_prompt: CF_PROMPT });
 });
-let keyWin = null;
-let keyFor = null; // the tray choice that opened the key window ('brain' or 'hearing'): picked once a key is saved
-function openKeyWindow() {
-  if (keyWin) return keyWin.focus();
-  keyWin = new BrowserWindow({
-    width: 460, height: 470, resizable: false, minimizable: false, maximizable: false, title: 'Cloudflare key',
-    webPreferences: { preload: join(here, 'key-preload.cjs') },
+// --- Settings window (src/settings/, its own page in the Vite build) ------------------------------------------
+// One window, reused. Its preload (settings-preload.cjs) can only read the settings, change them through panel:set
+// (checked against the lists above), and use the Cloudflare / Ollama / memory helpers that already exist here.
+let panelWin = null;
+let keyFor = null; // 'brain' or 'hearing': picked by itself once a working Cloudflare key is saved (first-launch welcome)
+function openSettings(section = '') {
+  if (panelWin) {
+    if (section) panelWin.webContents.send('panel:goto', section);
+    panelWin.show();
+    panelWin.focus();
+    return;
+  }
+  panelWin = new BrowserWindow({
+    width: 700, height: 520, minWidth: 600, minHeight: 440, title: 'Mimi Settings', show: false,
+    maximizable: false, fullscreenable: false,
+    webPreferences: { preload: join(here, 'settings-preload.cjs') },
   });
-  keyWin.removeMenu();
-  keyWin.loadFile(join(here, 'key.html'));
+  panelWin.removeMenu();
+  const page = `settings.html${section ? `#${section}` : ''}`;
+  panelWin.loadURL(DEV_URL ? new URL(page, DEV_URL).href : `app://mimi/${page}`);
+  panelWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); // links go through panel:open instead
+  panelWin.webContents.on('will-navigate', (e) => e.preventDefault());
+  panelWin.once('ready-to-show', () => panelWin?.show());
   if (process.platform === 'darwin') app.focus({ steal: true });
-  keyWin.on('closed', () => { keyWin = null; keyFor = null; });
+  panelWin.on('closed', () => { panelWin = null; keyFor = null; });
+}
+/** Everything the Settings window shows. */
+function panelState() {
+  const k = cfRead();
+  const keys = (list) => list.map((value) => ({ value, label: keyLabel(value) }));
+  return {
+    settings, choices: CHOICES, hotkeys: keys(HOTKEYS), listenKeys: keys(LISTEN_KEYS),
+    taken: { summon: settings.hotkey !== 'off' && !hotkey, talk: settings.listenHotkey !== 'off' && !listenKey },
+    power, cf: { saved: !!k, accountId: k?.accountId ?? '' },
+    packaged: app.isPackaged, version: app.getVersion(), platform: process.platform,
+  };
+}
+function panelRefresh() {
+  if (panelWin && !panelWin.webContents.isDestroyed()) panelWin.webContents.send('panel:state', panelState());
+}
+ipcMain.handle('panel:get', () => panelState());
+ipcMain.handle('panel:set', (_e, key, value) => {
+  const allowed = (key in CHOICES && CHOICES[key].some(([v]) => v === value))
+    || (TOGGLES.includes(key) && typeof value === 'boolean')
+    || (key === 'hotkey' && (HOTKEYS.includes(value) || value === 'off'))
+    || (key === 'listenHotkey' && (LISTEN_KEYS.includes(value) || value === 'off'));
+  if (!allowed) return false;
+  if ((key === 'brain' || key === 'hearing') && value === 'cloudflare' && !cfRead()) return false; // add a key first
+  if (key === 'startAtLogin' && !app.isPackaged) return false; // in dev it would register the bare Electron binary
+  setSetting(key, value);
+  return true;
+});
+/** Forget one app/site she may open ("app:spotify"), or all of them (no key). */
+ipcMain.handle('panel:forget-allowed', (_e, key) => {
+  setSetting('allowed', typeof key === 'string' ? settings.allowed.filter((k) => k !== key) : []);
+  return true;
+});
+const LAB = 'https://mimi.mauveine.tech';
+ipcMain.on('panel:open', (_e, what) => {
+  if (what === 'memory') openMemoryFile();
+  else if (what === 'log') openActionLog();
+  else if (what === 'forget') forgetEverything();
+  else if (what === 'lab') shell.openExternal(LAB);
+});
+function openActionLog() {
+  if (!existsSync(actionLog())) writeFileSync(actionLog(), '');
+  shell.openPath(actionLog());
 }
 
 // --- Quiet / hide for an hour (tray) --------------------------------------------------------------------------
@@ -782,7 +845,7 @@ ipcMain.handle('mimi:dev', (_e, cmd) => {
   if (cmd === 'quiet-off') setQuiet(false);
   if (cmd === 'hide') setHidden(true);
   if (cmd === 'show') setHidden(false);
-  if (cmd === 'cf-key') openKeyWindow();
+  if (cmd === 'settings' || cmd === 'cf-key') openSettings(cmd === 'cf-key' ? 'brain' : '');
   if (cmd === 'welcome') send('welcome'); // see the first-launch welcome again (doesn't reset your choice)
   return { quietUntil, hiddenUntil, visible: !!win?.isVisible(), menu: lastMenu?.items.slice(0, 4).map((i) => i.label) };
 });
@@ -837,10 +900,7 @@ function trayIcon() {
 }
 
 function trayMenu() {
-  const radio = (key) => CHOICES[key].map(([value, label]) => ({
-    label, type: 'radio', checked: settings[key] === value, click: () => setSetting(key, value),
-  }));
-  const taken = settings.hotkey !== 'off' && !hotkey; // chosen, but another app already owns it
+  // Everyday actions and two quick toggles; every other setting is in the Settings window.
   tray.setContextMenu(lastMenu = Menu.buildFromTemplate([
     { label: 'Talk to Mimi', accelerator: hotkey ?? undefined, registerAccelerator: false, click: summon },
     { label: 'Call her over', click: callOver },
@@ -852,74 +912,11 @@ function trayMenu() {
       ? { label: `Hidden until ${until(hiddenUntil)} · show now`, click: () => setHidden(false) }
       : { label: 'Hide for 1 hour', click: () => setHidden(true) },
     { type: 'separator' },
-    { label: 'Style', submenu: radio('style') },
-    {
-      label: 'Brain',
-      submenu: [
-        ...radio('brain').map((item, i) => CHOICES.brain[i][0] !== 'cloudflare' ? item : {
-          ...item,
-          label: `${item.label}${cfRead() ? '' : ' — needs a key'}`,
-          // No key yet: open the key window instead of picking a brain that can't answer. Saving it picks this.
-          click: () => { if (cfRead()) setSetting('brain', 'cloudflare'); else { keyFor = 'brain'; trayMenu(); openKeyWindow(); } },
-        }),
-        { type: 'separator' },
-        { label: `local model: ${settings.localModel}`, enabled: false },
-        { label: cfRead() ? 'Cloudflare key… (saved)' : 'Cloudflare key…', click: openKeyWindow },
-      ],
-    },
-    { label: 'Size', submenu: radio('size') },
-    { label: 'Speed', submenu: radio('speed') },
-    { label: power.low ? `Low power: on (${power.why})` : 'Low power: off (plugged in)', enabled: false },
-    { label: 'Personality', submenu: radio('personality') },
-    { label: 'Replies', submenu: radio('replies') },
-    {
-      label: 'Summon shortcut',
-      submenu: [
-        ...HOTKEYS.map((k) => ({ label: keyLabel(k), type: 'radio', checked: settings.hotkey === k, click: () => setSetting('hotkey', k) })),
-        { label: 'None', type: 'radio', checked: settings.hotkey === 'off', click: () => setSetting('hotkey', 'off') },
-        ...(taken ? [{ type: 'separator' }, { label: 'That one is taken by another app', enabled: false }] : []),
-      ],
-    },
-    {
-      label: 'Her memory',
-      submenu: [
-        { label: 'Open her memory file', click: openMemoryFile },
-        { label: 'Open her action log', click: () => { if (!existsSync(actionLog())) writeFileSync(actionLog(), ''); shell.openPath(actionLog()); } },
-        { label: 'Forget everything…', click: forgetEverything },
-        { type: 'separator' },
-        { label: `Forget apps & sites she may open (${settings.allowed.length})`, enabled: settings.allowed.length > 0, click: () => setSetting('allowed', []) },
-      ],
-    },
     { label: 'Stay put', type: 'checkbox', checked: settings.stayPut, click: (i) => setSetting('stayPut', i.checked) },
-    { label: 'Speak her replies', type: 'checkbox', checked: settings.speak, click: (i) => setSetting('speak', i.checked) },
-    { label: `Listen for "mimi"`, type: 'checkbox', checked: settings.listen, click: (i) => setSetting('listen', i.checked) },
-    {
-      label: 'Hearing',
-      submenu: [
-        { label: 'On this computer (Whisper)', type: 'radio', checked: settings.hearing === 'local', click: () => setSetting('hearing', 'local') },
-        {
-          label: `Cloudflare (sends what you say)${cfRead() ? '' : ' — needs a key'}`, type: 'radio', checked: settings.hearing === 'cloudflare',
-          click: () => { if (cfRead()) setSetting('hearing', 'cloudflare'); else { keyFor = 'hearing'; trayMenu(); openKeyWindow(); } },
-        },
-        { label: 'Basic (fastest, less accurate)', type: 'radio', checked: settings.hearing === 'basic', click: () => setSetting('hearing', 'basic') },
-        { type: 'separator' },
-        { label: cfRead() ? 'Cloudflare key… (saved)' : 'Cloudflare key…', click: openKeyWindow },
-      ],
-    },
-    {
-      label: 'Talk shortcut',
-      submenu: [
-        ...LISTEN_KEYS.map((k) => ({ label: keyLabel(k), type: 'radio', checked: settings.listenHotkey === k, click: () => setSetting('listenHotkey', k) })),
-        { label: 'None', type: 'radio', checked: settings.listenHotkey === 'off', click: () => setSetting('listenHotkey', 'off') },
-        ...(settings.listenHotkey !== 'off' && !listenKey ? [{ type: 'separator' }, { label: 'That one is taken by another app', enabled: false }] : []),
-      ],
-    },
-    { label: "Notice which app I'm using", type: 'checkbox', checked: settings.noticeApps, click: (i) => setSetting('noticeApps', i.checked) },
-    { label: 'Show her thoughts', type: 'checkbox', checked: settings.showThoughts, click: (i) => setSetting('showThoughts', i.checked) },
-    // Only for the installed app: in dev it would register the bare Electron binary to start at login.
-    ...(app.isPackaged ? [{ label: 'Start at login', type: 'checkbox', checked: settings.startAtLogin, click: (i) => setSetting('startAtLogin', i.checked) }] : []),
+    { label: 'Pixel style', type: 'checkbox', checked: settings.style === 'pixel', click: (i) => setSetting('style', i.checked ? 'pixel' : '3d') },
     { type: 'separator' },
-    { label: 'Open her lab', click: () => shell.openExternal('https://mimi.mauveine.tech') },
+    { label: 'Settings…', accelerator: 'CommandOrControl+,', registerAccelerator: false, click: () => openSettings() },
+    { label: 'Open her lab', click: () => shell.openExternal(LAB) },
     ...(DEV_URL ? [{ label: 'Inspect (dev)', click: () => win?.webContents.openDevTools({ mode: 'detach' }) }] : []),
     { type: 'separator' },
     { label: 'Goodbye, Mimi', click: () => app.quit() },
