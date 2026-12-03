@@ -7,6 +7,12 @@ updates:
     schedule:
       interval: weekly
     groups:
+      # Packages that only upgrade together get one pull request, so Check can pass: a new Vite needs its new
+      # React plugin, a new ESLint needs its plugins (found when they arrived separately and each failed alone).
+      vite:
+        patterns: ['vite', '@vitejs/*']
+      eslint:
+        patterns: ['eslint', 'eslint-*', '@eslint/*', 'typescript-eslint', 'globals']
       minor-and-patch:
         update-types: [minor, patch]
   - package-ecosystem: github-actions

@@ -499,7 +499,7 @@ export function Companion() {
         }
         reply = await replying;
       } catch (e) {
-        if (picked === engines.tiny) throw new Error('no brain');
+        if (picked === engines.tiny) throw new Error('no brain', { cause: e });
         reply = await engines.tiny.reply(req); // her model can't be reached: her own brain answers instead
         if (id === talkRef.current) setBrainNote(`her own little brain (${unreachable(e)})`);
       }
