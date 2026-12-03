@@ -44,7 +44,9 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then APP="release/win-unpacked/Mimi.exe"; else APP="$(ls -d release/mac*/Mimi.app | head -1)/Contents/MacOS/Mimi"; fi
           MIMI_SMOKE="$PWD/smoke-report.json" "$APP"
-          cat smoke-report.json
+      - name: Show the smoke report
+        if: always()
+        run: cat smoke-report.json || echo "no report was written"
       - name: Attach to the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
