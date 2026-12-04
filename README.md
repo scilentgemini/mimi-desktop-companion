@@ -1,5 +1,7 @@
 # Mimi Desktop
 
+[![Latest release](https://img.shields.io/github/v/release/scilentgemini/mimi-desktop-companion?include_prereleases&label=download&color=7e1d93)](https://github.com/scilentgemini/mimi-desktop-companion/releases)
+
 **Mimi** is part of the [Mauveine Tech](https://mauveine.tech) family: a little companion with a mauve visor.
 This app lets her live on your desktop: she hovers beside your windows, has moods and wants of her own, and you can
 chat with her.
