@@ -24,7 +24,7 @@ export type Settings = {
 export const DEFAULT_SETTINGS: Settings = {
   style: 'pixel',
   brain: 'local', localModel: 'bonsai-2:4b',
-  size: 'medium', speed: 'normal', personality: 'balanced', replies: 'normal', stayPut: false, edges: false, showThoughts: false, noticeApps: false,
+  size: 'small', speed: 'normal', personality: 'balanced', replies: 'normal', stayPut: false, edges: false, showThoughts: false, noticeApps: false,
   allowed: [], speak: false, listen: false, listenHotkey: 'CommandOrControl+Shift+Enter', hearing: 'local',
 };
 

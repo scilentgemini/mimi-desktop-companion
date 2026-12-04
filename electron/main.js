@@ -10,6 +10,7 @@ import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync,
 import { dirname, join, normalize, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as updates from './updates.js';
+import * as files from './files.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEV_URL = process.env.MIMI_DEV_URL; // set by scripts/desktop.mjs
@@ -60,7 +61,7 @@ const TOGGLES = ['stayPut', 'edges', 'speak', 'listen', 'noticeApps', 'showThoug
 const DEFAULTS = {
   style: 'pixel',
   brain: 'local', localModel: 'bonsai-2:4b',
-  size: 'medium', speed: 'normal', personality: 'balanced', replies: 'normal',
+  size: 'small', speed: 'normal', personality: 'balanced', replies: 'normal',
   stayPut: false, showThoughts: false, hotkey: HOTKEYS[0], startAtLogin: false,
   edges: false, // when she wanders, she keeps to the edges and corners of the screen (src/companion/life.ts)
   noticeApps: false, // off until you switch it on: she doesn't look at what you're doing unless you want her to
@@ -615,6 +616,36 @@ ipcMain.handle('mimi:act', async (_e, a) => {
     appendFileSync(actionLog(), `${new Date().toISOString()}  ${a?.type ?? '?'}${a?.target ? ` "${a.target}"` : ''}  ${result.ok ? 'done' : `failed: ${result.error}`}\n`);
   } catch { /* the log is a courtesy; never block the action on it */ }
   return result;
+});
+// Finding your files (electron/files.js): the page sends a query (never a sentence or a path); she lists up to 5
+// matches. Open / show take the number of a file in that list. Logged like her other actions.
+const logAction = (line) => { try { appendFileSync(actionLog(), `${new Date().toISOString()}  ${line}\n`); } catch { /* a courtesy */ } };
+ipcMain.handle('mimi:find-files', async (_e, q) => {
+  const r = await files.findFiles(q).catch((e) => ({ error: String(e?.message ?? e) }));
+  const c = files.checkQuery(q);
+  logAction(`find_file ${JSON.stringify(c?.words ?? [])} ${c?.kind ?? '?'}${c?.from ? ` ${c.from}d` : ''}  ${r.error ? `failed: ${r.error}` : `${r.total} found`}`);
+  return r;
+});
+// "open downloads": one of the standard folders, by name from this list only (the system knows where they are).
+const KNOWN_FOLDERS = ['home', 'desktop', 'documents', 'downloads', 'pictures', 'music', 'videos'];
+ipcMain.handle('mimi:open-known-folder', async (_e, name) => {
+  if (!KNOWN_FOLDERS.includes(name)) return { ok: false, error: "i don't know that folder" };
+  const err = await shell.openPath(app.getPath(name));
+  logAction(`open_folder ${name}  ${err ? `failed: ${err}` : 'done'}`);
+  return err ? { ok: false, error: err } : { ok: true };
+});
+ipcMain.handle('mimi:file-open', async (_e, n, how) => {
+  const path = files.pick(n);
+  if (!path) return { ok: false, error: 'that file is no longer in the list' };
+  // Programs and scripts are never run from her list: they're shown in their folder instead.
+  if (how === 'show' || files.runsSomething(path)) {
+    shell.showItemInFolder(path);
+    logAction(`show_file  done`);
+    return { ok: true, shown: true };
+  }
+  const err = await shell.openPath(path);
+  logAction(`open_file  ${err ? `failed: ${err}` : 'done'}`);
+  return err ? { ok: false, error: err } : { ok: true };
 });
 // "Yes, open it": remembered, so she doesn't ask about that app or site again.
 ipcMain.on('mimi:allow', (_e, key) => {

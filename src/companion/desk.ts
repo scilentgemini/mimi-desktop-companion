@@ -8,6 +8,8 @@ import type { OllamaChatResponse } from '../brain/engines';
 import type { MemoryData } from '../brain/memory';
 import type { Action } from '../brain/actions';
 
+import type { FileQuery, FoundFile, KnownFolder } from '../brain/files';
+
 export type Activity = { idle: number; focus: number };
 export type Rect = { x: number; y: number; width: number; height: number };
 
@@ -18,6 +20,12 @@ export type Desk = {
   /** She was carried or thrown past her screen's edge to this desktop point: main moves her to the screen there. */
   cross(x: number, y: number): void;
   screenNow(): Promise<Rect & { screens: Rect[] }>;
+  /** Find your files (electron/files.js). Names and folders come back; the paths stay in main. */
+  findFiles(q: FileQuery): Promise<{ files?: FoundFile[]; total?: number; error?: string }>;
+  /** Open (or show in its folder) the n-th file of the latest list. Programs are always only shown. */
+  /** Open one of the standard folders (Downloads, Documents, …). */
+  openKnownFolder(name: KnownFolder): Promise<{ ok: boolean; error?: string }>;
+  openFile(n: number, how: 'open' | 'show'): Promise<{ ok: boolean; shown?: boolean; error?: string }>;
   onCursor: On<{ x: number; y: number }>;
   onActivity: On<Activity>;
   onAway: On<string>;
@@ -90,6 +98,9 @@ const none: On<never> = () => () => {};
 const stub: Desk = {
   platform: 'web',
   onScreen: none, cross: () => {},
+  findFiles: async () => ({ error: 'no computer to search here' }),
+  openKnownFolder: async () => ({ ok: false }),
+  openFile: async () => ({ ok: false }),
   screenNow: async () => ({ x: 0, y: 0, width: innerWidth, height: innerHeight, screens: [] }), onCursor: none, onActivity: none, onAway: none, onBack: none,
   onSummon: none, onCome: none, onBlur: none, onSettings: none, onApp: none, appNow: async () => null,
   setClickable: () => {}, focus: () => {}, release: () => {}, showNow: () => {}, onQuiet: none, onPower: none,

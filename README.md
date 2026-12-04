@@ -17,8 +17,8 @@ chat with her.
   it went. Now and then, when you're around but not busy, she starts a little conversation herself.
 - 🖥️ **She can notice what you're up to** (optional). Turn it on and she knows which app you're in, just its name:
   "how's the coding going?" after a while in your editor, and never a peep during a call or presentation.
-- 🦾 **She can do things for you.** "open figma", "go to youtube", "search for …", "pause", "skip this song",
-  "louder", "how much battery do i have?". A short, fixed list, and she asks before opening an app or website for the
+- 🦾 **She can do things for you.** "open figma", "go to youtube", "search for …", "find my resume pdf", "pause",
+  "skip this song", "louder", "how much battery do i have?". A short, fixed list, and she asks before opening an app or website for the
   first time.
 - 🗣️ **She can talk out loud** (optional), with your computer's own voices, offline.
 - 👂 **She can listen** (optional): say "mimi, open spotify", or press a shortcut and talk. Speech is recognised
@@ -150,6 +150,8 @@ It's charming, but much less clever.
 | "remind me in 20 minutes to stretch" | sets a reminder and confirms the time; when it's due she comes over and her bubble stays until you've seen it |
 | "note: …", "add … to my list", "i did …" | saves a note, adds a to-do, ticks it off |
 | "open spotify", "go to github.com", "search for …" | opens it (asks you the first time for each app or website) |
+| "find the invoice i made last week", "where's my logo file?", "find my photos from yesterday" | searches your home folder (names first, then words inside files) and lists up to 5 matches, newest first, with **open** and **show** (in its folder) |
+| "open downloads", "open my documents folder", "open my mimi folder" | opens it. Downloads, Documents, Desktop, Pictures, Videos and your home folder directly (Music and Photos need the word *folder*: "open music" is the app); any other folder by name, or a list to pick from if there are several |
 | "pause", "skip this song", "louder", "mute" | controls your music (Spotify or Music on a Mac) and volume |
 | "how much battery do i have?" | tells you |
 | Say **"mimi, …"** (with *Listen for "mimi"* on) | wiggles her ears, listens to your sentence, and answers it like a typed message |
@@ -191,7 +193,11 @@ Mimi runs entirely on your computer and sends nothing anywhere.
 - **What she senses:** where your cursor is, how long since you last used your computer, whether the screen is
   locked, and a rough *"busy typing"* signal. That signal only means "there was input while the cursor stood
   still": she never learns **which** keys you press, and nothing you type outside her chat bubble reaches her.
-- **What she can't do:** see your screen, read other apps or windows, or access your files.
+- **What she can't do:** see your screen, read other apps or windows, or read, change or delete your files.
+- **Finding files** (only when you ask): she searches your home folder with your computer's own index (Spotlight on
+  a Mac, Windows Search on Windows), skipping hidden folders, Library / AppData and app internals. The list of files
+  stays in her bubble: file names never go to her brain, so with Cloudflare only your sentence is sent, as with any
+  message. She opens a file only when you click it, and programs or scripts are shown in their folder, never run.
 - **Which app you're in** only if you turn on *Notice which app I'm using*: then she learns the app's **name**
   (e.g. "Figma"), never window titles or contents. On a Mac this uses the built-in `lsappinfo` tool and needs no
   permission. Turn it off and she forgets which app you were in.
@@ -202,8 +208,8 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   **Forget everything**. Her mood, wants, position and your settings live in the same folder:
   `~/Library/Application Support/Mimi` on a Mac, `%APPDATA%\Mimi` on Windows. Delete it to give her a fresh start.
 - **What she can do on your computer** is a fixed list: open apps and websites, search the web (DuckDuckGo), play,
-  pause or skip music, change the volume, check the battery. Nothing else: no files, no messages, no purchases, no
-  settings, no commands. She asks before opening an app or website the first time; every action is written to
+  pause or skip music, change the volume, check the battery, find your files. Nothing else: no changing files, no
+  messages, no purchases, no settings, no commands. She asks before opening an app or website the first time; every action is written to
   `actions.log` (Settings → Privacy & memory → Open action log).
 - **Her voice** uses your system's built-in voices, so nothing is sent anywhere.
 - **Her ears** (only if you use voice): speech is recognised on your computer with [Vosk](https://alphacephei.com/vosk).

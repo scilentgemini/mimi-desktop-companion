@@ -28,7 +28,7 @@
 html, body, #root { margin: 0; height: 100%; background: transparent; overflow: hidden; }
 body { user-select: none; -webkit-font-smoothing: antialiased; }
 
-.mimi-body { position: fixed; left: 0; top: 0; width: 190px; height: 190px; will-change: transform; touch-action: none; }
+.mimi-body { position: fixed; left: 0; top: 0; width: 140px; height: 140px; /* SIZE_PX.small, her default (settings.ts) */ will-change: transform; touch-action: none; }
 .mimi-body .stage { width: 100%; height: 100%; }
 /* Landing dust (pixel style, see kickDust): under her, never catches the mouse. */
 #dust { position: fixed; inset: 0; pointer-events: none; }
@@ -109,3 +109,13 @@ body { user-select: none; -webkit-font-smoothing: antialiased; }
   20% { transform: translate(0, calc(var(--rise) * 0.2)) scale(1); opacity: 1; }
   to { transform: translate(0, var(--rise)); opacity: 0; }
 }
+
+/* Files she found (Companion.tsx, files.ts): one row each, name + folder, open / show. */
+.bubble .files { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; width: 280px; }
+.bubble .files li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.bubble .files .kind { flex: none; font-size: 15px; }
+.bubble .files .file { flex: 1; min-width: 0; display: grid; line-height: 1.25; }
+.bubble .files b, .bubble .files small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bubble .files b { font-weight: 600; font-size: 13px; }
+.bubble .files small { font-size: 11px; opacity: 0.65; }
+.bubble .files button { flex: none; padding: 3px 8px; font-size: 12px; border-radius: 999px; }

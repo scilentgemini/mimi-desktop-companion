@@ -11,6 +11,9 @@ const listen = (channel) => (fn) => {
 contextBridge.exposeInMainWorld('desk', {
   platform: process.platform,
   onScreen: listen('screen'),
+  findFiles: (q) => ipcRenderer.invoke('mimi:find-files', q), // { words, kind, from, to } → up to 5 matches
+  openKnownFolder: (name) => ipcRenderer.invoke('mimi:open-known-folder', name), // 'downloads', 'documents', …
+  openFile: (n, how) => ipcRenderer.invoke('mimi:file-open', n, how), // n-th of that list; how: 'open' | 'show'
   screenNow: () => ipcRenderer.invoke('mimi:screen-now'),
   cross: (x, y) => ipcRenderer.send('mimi:cross', x, y), // carried or thrown past her screen's edge (desktop point)
   onCursor: listen('cursor'),

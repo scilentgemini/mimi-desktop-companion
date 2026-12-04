@@ -1,5 +1,6 @@
 // Mimi's hands: the few things she may DO on your computer. A fixed list on purpose: she can open an app or a
-// website, search, control music and volume, and check the battery. Never commands, files, messages or payments.
+// website, search the web, find your files (list them; you click to open one: files.ts), control music and volume,
+// and check the battery. Never commands, messages or payments, and she never reads, changes or deletes a file.
 //
 // Two ways a message becomes an action, both checked against this list before anything runs:
 //   - quickCommand(): fixed phrases ("pause", "skip this song", "louder") handled by code: instant and always right.
@@ -9,14 +10,14 @@
 // The body asks before opening an app or website for the first time (needsConfirm), then remembers the yes.
 
 export const ACTION_TYPES = [
-  'open_app', 'open_website', 'web_search',
+  'open_app', 'open_website', 'web_search', 'find_file',
   'play_pause', 'next_track', 'previous_track',
   'volume_up', 'volume_down', 'mute', 'battery',
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 export type Action = { type: ActionType; target?: string };
 
-const TARGETED: ActionType[] = ['open_app', 'open_website', 'web_search'];
+const TARGETED: ActionType[] = ['open_app', 'open_website', 'web_search', 'find_file'];
 
 /** Fixed commands, matched by code. Only whole, clear requests: "i love this song" is not "skip". */
 export function quickCommand(message: string): Action | null {
@@ -47,6 +48,7 @@ export function askedFor(a: Action, message: string): boolean {
   const says = (re: RegExp) => re.test(m);
   switch (a.type) {
     case 'web_search': return says(/\b(search|look(ing)? ?(it |that |this )?up|google|duckduckgo|find (me|out)|browse)\b/);
+    case 'find_file': return says(/\b(find|where|locate|look(ing)? for|search my|dig up|files?|folders?)\b/);
     case 'battery': return says(/\b(battery|charge|charging|charged|power|plugged)\b/);
     case 'volume_up': case 'volume_down': case 'mute':
       return says(/\b(volume|louder|quieter|softer|loud|quiet|sound|mute|unmute|turn (it )?(up|down))\b/);
@@ -109,6 +111,7 @@ export function doingLine(a: Action): string {
     case 'open_app': return `on it! opening ${a.target!.toLowerCase()}.`;
     case 'open_website': return `opening ${a.target!.toLowerCase()}!`;
     case 'web_search': return `searching for "${a.target}"!`;
+    case 'find_file': return ''; // she answers with what she found instead
     case 'play_pause': return 'done!';
     case 'next_track': return 'skipping!';
     case 'previous_track': return 'going back a song!';

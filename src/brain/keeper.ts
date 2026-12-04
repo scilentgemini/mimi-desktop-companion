@@ -37,7 +37,7 @@ export function keepPrompt(openTodos: string[], knownFacts: string[]): string {
 - note: only if they ask to note or write something down.
 - todo: only if they ask to add a task to their list.
 - done_todo: only if they say they finished one of their open to-dos: ${openTodos.length ? openTodos.map((t) => `"${t}"`).join(', ') : 'none'}.
-- action: only if they ask you to DO something on their computer right now: open_app (target: the app name), open_website (target: the site or address), web_search (target: what to search for), play_pause / next_track / previous_track (music), volume_up / volume_down / mute, battery (they ask about their battery). Talking ABOUT an app, a website or music is not a command; questions about you are not commands.
+- action: only if they ask you to DO something on their computer right now: open_app (target: the app name), open_website (target: the site or address), web_search (target: what to search for on the web), find_file (they want one of their own files or folders on this computer; target: how they describe it, in their words, e.g. "the invoice pdf from last week"), play_pause / next_track / previous_track (music), volume_up / volume_down / mute, battery (they ask about their battery). Talking ABOUT an app, a website or music is not a command; questions about you are not commands.
 - forget: only if they ask to forget something they told you. Known facts: ${knownFacts.length ? knownFacts.map((t) => `"${t}"`).join(', ') : 'none'}.
 Everything else null or empty.`;
 }
@@ -63,7 +63,7 @@ export function mustKeepFirst(message: string): boolean {
   return looksLikeKeeping(message)
     || /\b(remind|reminder|remember|note|notes|todo|to do|to-do|list|forget|done|finished|did|completed|sent|submitted|name|im called|i am called)\b/.test(m)
     || /^(hi |hey |hello )?(mimi )?(im|i am) [a-z]+$/.test(m) // "hi, i'm sam"
-    || /\b(open|launch|start|go to|take me|visit|search|look ?up|google|play|pause|resume|stop|skip|next|previous|song|music|track|volume|louder|quieter|softer|mute|battery|charge|charging)\b/.test(m);
+    || /\b(open|launch|start|go to|take me|visit|search|look ?up|google|find|where|locate|files?|folders?|play|pause|resume|stop|skip|next|previous|song|music|track|volume|louder|quieter|softer|mute|battery|charge|charging)\b/.test(m);
 }
 
 /** Only the quiet part of a form: facts (and a name, which memory.apply checks was really an introduction). */

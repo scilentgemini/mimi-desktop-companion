@@ -29,6 +29,10 @@ Reports about any of these are especially useful:
   or reach other endpoints is a problem.
 - **Opening apps and websites**: she asks the first time for each app or site and remembers your yes. Anything that
   makes her open something you didn't ask for, or skip that question, is a problem.
+- **Finding files**: she only searches your home folder, from a query of plain words (never your sentence or a
+  path), and opens a file only by its number in the list she just showed, never a path from her page. Programs and
+  scripts are shown in their folder, never opened. Anything that makes her search elsewhere, open something you
+  didn't click, run a program, or send file names to her brain is a problem.
 - **Updates**: she only installs a version published on this repository's Releases page, and only after you say
   yes. On a Mac the download must match the SHA-512 listed in the release's `latest-mac.yml`. Anything that makes her
   install something else, or update without asking, is a problem.

@@ -20,6 +20,7 @@ import { Flight } from './flight';
 import { Welcome } from './Welcome';
 import { UpdateOffer } from './UpdateOffer';
 import { Life, type Thought } from './life';
+import { fileQuery, fileRequest, folderRequest, foundLine, whenLabel, type FileKind, type FoundFile } from '../brain/files';
 import { Petting, Tag, asksToPlay, invited, wantsToPlay, type PetEvent, type TagStep } from './play';
 import { DEFAULT_SETTINGS, IMPULSE, REPLY_TEMP, SIZE_PX, SPEED, type Settings } from './settings';
 import { useReplyBrain } from './useReplyBrain';
@@ -165,8 +166,8 @@ export function Companion() {
     idle: 0,
     awaySince: 0,
     settings: DEFAULT_SETTINGS,
-    size: SIZE_PX.medium, // her canvas, px
-    pad: Math.round(SIZE_PX.medium * 0.38), // her centre stays this far inside the screen edges
+    size: SIZE_PX[DEFAULT_SETTINGS.size], // her canvas, px
+    pad: Math.round(SIZE_PX[DEFAULT_SETTINGS.size] * 0.38), // her centre stays this far inside the screen edges
     speed: 1,
     clickable: false,
     over: false,
@@ -300,6 +301,11 @@ export function Companion() {
   const [confirming, setConfirming] = useState<Pending | null>(null);
   const pending = useRef<Pending | null>(null);
   const ask = (p: Pending | null) => { pending.current = p; setConfirming(p); };
+  // Files she found for you (files.ts): listed under her line with open / show buttons until you move on.
+  const [found, setFoundState] = useState<FoundFile[] | null>(null);
+  const foundRef = useRef(false);
+  const foundTimer = useRef(0);
+  const setFound = (f: FoundFile[] | null) => { foundRef.current = !!f; setFoundState(f); clearTimeout(foundTimer.current); };
   // She asked "wanna play tag?" and is waiting for your answer. In a ref too, for sendText().
   const [inviting, setInviting] = useState(false);
   const inviteRef = useRef(false);
@@ -334,6 +340,7 @@ export function Companion() {
 
   /** Drop the current conversation (her short-term memory of this chat). */
   const forgetChat = () => {
+    setFound(null);
     talkRef.current++; // a reply still being written is abandoned
     history.current = [];
     herLine.current = '';
@@ -373,7 +380,7 @@ export function Companion() {
   const fadeLater = (text: string) => {
     clearTimeout(sayTimer.current);
     sayTimer.current = window.setTimeout(() => {
-      if (latest.current.chatOpen || pending.current || inviteRef.current) return; // you opened the chat, or she's asking yes/no
+      if (latest.current.chatOpen || pending.current || inviteRef.current || foundRef.current) return; // you opened the chat, or she's asking yes/no
       setSaid('');
       setYouSaid('');
       herLine.current = '';
@@ -411,6 +418,9 @@ export function Companion() {
   };
   /** A command from you: battery answered, harmless things done, a new app or website asked about first. */
   const doAction = async (id: number, message: string, a: Action, alsoSaid: string[] = []) => {
+    if (a.type === 'find_file') return findFor(id, message, a.target ?? message);
+    const folder = a.type === 'open_app' && a.target ? folderRequest(`open ${a.target}`) : null; // her model said "open the mimi folder" as an app
+    if (folder) return openFolder(id, message, folder);
     let text: string;
     if (a.type === 'battery') text = await batteryLine();
     else {
@@ -423,6 +433,68 @@ export function Companion() {
     }
     await answerDirectly(id, message, [text, ...alsoSaid].filter(Boolean).join(' '));
   };
+  /**
+   * "find the invoice i made last week": your words → a search (files.ts fileQuery) → main searches your home folder
+   * → up to 5 files in her bubble. Her conversation only gets "found 3!", never the file names (they'd go to her
+   * language model, maybe online, with your next message).
+   */
+  const findFor = async (id: number, message: string, description: string) => {
+    const q = fileQuery(description);
+    if (!q) return answerDirectly(id, message, 'what should i look for? a name, or a word from inside it.');
+    stageRef.current?.react('look_around', true);
+    const r = await desk.findFiles(q);
+    if (id !== talkRef.current) return; // you moved on
+    if (r.error) return answerDirectly(id, message, `hmm, i couldn't search: ${r.error}.`);
+    const list = r.files ?? [];
+    setFound(list.length ? list : null);
+    stageRef.current?.react(list.length ? 'nod' : 'look_around', true);
+    await answerDirectly(id, message, foundLine(q, list, r.total ?? list.length));
+    if (list.length) keepFound();
+  };
+  /** With the chat closed, a list stays a while so you can click it, then goes (with the chat open: until you move on). */
+  const keepFound = () => {
+    if (latest.current.chatOpen) return;
+    foundTimer.current = window.setTimeout(() => {
+      if (latest.current.chatOpen) return;
+      setFound(null);
+      setSaid('');
+      setYouSaid('');
+      herLine.current = '';
+    }, 45_000);
+  };
+  /**
+   * "open downloads" opens it; "open my mimi folder" looks for folders called that: exactly one → opened, several or
+   * only similar ones → listed ("which one?"), none → she says so.
+   */
+  const openFolder = async (id: number, message: string, req: NonNullable<ReturnType<typeof folderRequest>>) => {
+    if ('known' in req) {
+      const r = await desk.openKnownFolder(req.known);
+      stageRef.current?.react(r.ok ? 'nod' : 'look_around', true);
+      return answerDirectly(id, message, r.ok ? `opening your ${req.known === 'home' ? 'home folder' : req.known}!` : `hmm, ${r.error}.`);
+    }
+    stageRef.current?.react('look_around', true);
+    const r = await desk.findFiles({ words: [req.name], kind: 'folder', from: null, to: null });
+    if (id !== talkRef.current) return;
+    if (r.error) return answerDirectly(id, message, `hmm, i couldn't search: ${r.error}.`);
+    const list = r.files ?? [];
+    const exact = list.flatMap((f, i) => (f.name.toLowerCase() === req.name.toLowerCase() ? [i] : []));
+    if (exact.length === 1) {
+      const o = await desk.openFile(exact[0], 'open');
+      stageRef.current?.react(o.ok ? 'nod' : 'look_around', true);
+      return answerDirectly(id, message, o.ok ? `opening ${list[exact[0]].name}!` : `hmm, ${o.error}.`);
+    }
+    if (!list.length) return answerDirectly(id, message, `i couldn't find a folder called "${req.name}".`);
+    setFound(list);
+    await answerDirectly(id, message, exact.length ? `you have ${exact.length > 4 ? 'a few' : exact.length} folders called "${req.name}". which one?` : `no folder called exactly "${req.name}", but these are close:`);
+    keepFound();
+  };
+  /** A button on one of the files she found. */
+  const openFound = async (n: number, how: 'open' | 'show') => {
+    const r = await desk.openFile(n, how);
+    if (!r.ok) say(`hmm, ${r.error ?? "that didn't work"}.`, { force: true });
+    else if (r.shown && how === 'open') say("that one's a program, so i showed you where it is instead.", { force: true });
+  };
+
   /** Your answer to "want me to open …?": yes remembers it (no more asking for that app or site). */
   const confirm = async (yes: boolean, message: string | null = null) => {
     const p = pending.current;
@@ -517,6 +589,12 @@ export function Companion() {
       if (/^(yes|yeah|yep|sure|ok|okay|lets go|let's go|why not|please)\b/i.test(message)) return playYes(id, message);
       if (/^(no|nope|nah|not now|later|maybe later|im busy|i'm busy)\b/i.test(message)) return answerDirectly(id, message, 'okay, maybe later!');
     }
+    setFound(null); // a new message: the last list of files goes
+    // "find my resume pdf", "where's the logo file?": her file search, matched by code (files.ts fileRequest).
+    const folder = folderRequest(message); // "open downloads", "open my mimi folder"
+    if (folder) return openFolder(id, message, folder);
+    const lookFor = fileRequest(message);
+    if (lookFor) return findFor(id, message, lookFor);
     // "let's play!" / "wanna play tag?": before the fixed commands, which would read a lone "play" as music.
     if (asksToPlay(message)) return playYes(id, message);
     // Fixed commands ("pause", "skip this song", "louder", battery): code, instant, no model needed.
@@ -918,8 +996,8 @@ export function Companion() {
     ears.setWake(want).catch(earsFailed);
   };
 
-  const act = useRef({ screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing });
-  act.current = { screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing };
+  const act = useRef({ setFound, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing });
+  act.current = { setFound, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing };
   const latest = useRef({ chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice });
   latest.current = { chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice };
 
@@ -1068,7 +1146,7 @@ export function Companion() {
       if (e.key !== 'Escape') return;
       if (tag.playing) act.current.endGame('okay, game over!');
       else if (latest.current.chatOpen) act.current.closeChat();
-      else { setSaid(''); setYouSaid(''); herLine.current = ''; } // dismiss a reminder or something she said
+      else { setSaid(''); setYouSaid(''); herLine.current = ''; act.current.setFound(null); } // dismiss a reminder, something she said, a file list
     };
     window.addEventListener('keydown', esc);
     const offs = [
@@ -1259,6 +1337,21 @@ export function Companion() {
             {replying && <span className="caret" />}
           </p>
         )}
+        {found && !replying && (
+          <ul className="files" onClick={(e) => e.stopPropagation()}>
+            {found.map((f, i) => (
+              <li key={i}>
+                <span className="kind" aria-hidden="true">{FILE_ICON[f.kind]}</span>
+                <span className="file">
+                  <b title={f.name}>{f.name}</b>
+                  <small title={f.where}>{whenLabel(f.modified)}{f.inside ? ' · words inside' : ''} · {f.where}</small>
+                </span>
+                <button type="button" onClick={() => openFound(i, 'open')}>open</button>
+                <button type="button" onClick={() => openFound(i, 'show')} title="show in its folder">show</button>
+              </li>
+            ))}
+          </ul>
+        )}
         {confirming && !replying && (
           <div className="confirm">
             <button type="button" className="yes" onClick={(e) => { e.stopPropagation(); confirm(true); }}>yes</button>
@@ -1295,6 +1388,10 @@ export function Companion() {
     </>
   );
 }
+
+const FILE_ICON: Record<FileKind, string> = {
+  any: '📄', pdf: '📕', image: '🖼️', document: '📝', spreadsheet: '📊', slides: '📽️', video: '🎬', audio: '🎵', folder: '📁',
+};
 
 const ACTION_WORDS: Record<Thought['action'], string> = {
   explore: 'exploring', look_around: 'looking around', approach: 'coming to see you', watch: 'watching you',
