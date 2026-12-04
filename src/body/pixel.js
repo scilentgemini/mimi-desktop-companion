@@ -5,7 +5,7 @@
 //   - flat cel shading: stage.js swaps her material for a toon one (2–3 flat tones from one light, see GRADIENT)
 //   - her own 8-colour palette, a plum outline around her, and lines INSIDE her where parts overlap, fold or change
 //     colour (head/body, arms, ears, visor rim), like a pixel artist's selective outlines
-//   - a dithered floor shadow (pixel art has no half-transparent pixels)
+//   - a dithered floor shadow (pixel art has no half-transparent pixels); light grey dots in dark mode
 //   - (optional) animation "on twos": stage.js PIXEL_FPS = 12 draws her like hand-drawn sprites; 0 keeps it smooth
 //
 // Each frame, all at sprite size (~116×116, no smoothing anywhere):
@@ -36,6 +36,7 @@ const DARKER = [2, 3, 4, 8, 8, 6, 7, 8];
 const STONE_COUNT = 5; // palette[0..4] are stone, [5..7] mauve: where the two meet, she gets a line
 const OUTLINE = '#2a1531';
 const SHADOW = '#3a3340';
+const GLOW = '#8b8691'; // dark mode: her floor shadow becomes light grey dots (see stage.js applyFloorTone)
 
 /** The flat-shading steps for her toon material: how lit each side of her is. 3 tones: shadow, base, light. */
 export const GRADIENT = (() => {
@@ -174,6 +175,8 @@ export function createPixelLook(renderer, scene, camera, { hide = [] } = {}) {
     const clear = new THREE.Color();
 
     return {
+        /** Dark mode: light grey dots under her instead of dark ones (a dark shadow vanishes on a dark desktop). */
+        setShadowTone(glow) { u.shadow.value = screenColor(glow ? GLOW : SHADOW); },
         /** Her canvas was moved down by this many art pixels: keep the shadow's dither still on screen. */
         setDitherShift(px) { u.ditherShift.value = Math.round(px); },
         setSize(n) {

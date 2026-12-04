@@ -4,7 +4,7 @@
 //
 // Dev:   npm run dev          (Vite dev server + this, with hot reload of the page)
 // Built: npm run build && npm start
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, sep } from 'node:path';
@@ -927,8 +927,10 @@ ipcMain.on('mimi:release', () => {
 
 // --- Tray / hotkey --------------------------------------------------------------------------------------------
 // A tiny Mimi head drawn in code (no image file): rounded head, visor slot cut out, two ear stubs.
-// On macOS it's a "template" image, so the menu bar tints it for light/dark mode by itself.
+// On macOS it's a "template" image, so the menu bar tints it for light/dark mode by itself. Windows doesn't tint tray
+// icons: there she's drawn white on a dark taskbar and black on a light one, and redrawn when you switch.
 function trayIcon() {
+  const ink = process.platform === 'win32' && nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 255 : 0;
   const S = 32; // drawn at 2x, shown at 16 pt
   const px = Buffer.alloc(S * S * 4);
   const inRound = (x, y, x0, y0, x1, y1, r) => {
@@ -941,7 +943,7 @@ function trayIcon() {
     const visor = inRound(x + 0.5, y + 0.5, 9, 13, 23, 20, 3.5);
     const on = (head || ears) && !visor;
     const i = (y * S + x) * 4; // BGRA
-    px[i] = px[i + 1] = px[i + 2] = 0;
+    px[i] = px[i + 1] = px[i + 2] = ink;
     px[i + 3] = on ? 255 : 0;
   }
   const img = nativeImage.createFromBitmap(px, { width: S, height: S, scaleFactor: 2 });
@@ -1000,6 +1002,7 @@ app.whenReady().then(() => {
   if (settings.noticeApps) watchApps();
   tray = new Tray(trayIcon());
   tray.setToolTip('Mimi');
+  if (process.platform === 'win32') nativeTheme.on('updated', () => tray?.setImage(trayIcon())); // taskbar light/dark
   trayMenu();
   if (SMOKE) smokeTest();
   else {

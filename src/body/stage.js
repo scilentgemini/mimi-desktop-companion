@@ -79,6 +79,17 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     floor.receiveShadow = true;
     floor.visible = floorShadow; // off where she stands behind something (the 404 zero): the shadow would show outside it
     scene.add(floor);
+    // Dark mode: a dark shadow vanishes on a dark desktop (black on black), so her shadow turns a soft light grey
+    // instead. Same shape and motion; it follows the system setting live.
+    const darkMode = window.matchMedia('(prefers-color-scheme: dark)');
+    let glow = darkMode.matches;
+    function applyFloorTone() {
+        floor.material.color.set(glow ? 0xd9d5de : 0x000000);
+        pixel?.setShadowTone(glow);
+    }
+    const onScheme = (e) => { glow = e.matches; applyFloorTone(); };
+    darkMode.addEventListener('change', onScheme);
+    floor.material.color.set(glow ? 0xd9d5de : 0x000000); // (applyFloorTone() would touch `pixel` before it exists)
     // Her hover bob moves her whole canvas on screen (a whole-pixel slide keeps pixel art crisp), which would drag
     // the shadow along. So the floor looks up the shadow somewhere else: `shift` slides it back down to stay on the
     // ground, `scale` (about the shadow's centre, per axis) shrinks it as she rises and spreads it as she sinks,
@@ -374,7 +385,10 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     function setStyle(next) {
         if (next === style) return;
         style = next === 'pixel' ? 'pixel' : '3d';
-        if (style === 'pixel' && !pixel) pixel = createPixelLook(renderer, scene, camera, { hide: [floor] });
+        if (style === 'pixel' && !pixel) {
+            pixel = createPixelLook(renderer, scene, camera, { hide: [floor] });
+            applyFloorTone();
+        }
         applyLook();
         resize(true);
     }
@@ -479,7 +493,8 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
         const size = (1 - up * 0.12) * (1 - air * 0.45);
         shadowLook.scale.value.set(size * (1 + Math.abs(fx) * 0.35), size * (1 + Math.abs(fy) * 0.25));
         shadowLook.shift.value.set(-fx * 5 / ppm.x, (-pose.bob + air * 6 - fy * 3) / ppm.z);  // she went down: it slides up
-        floor.material.opacity = 0.14 * (1 - up * 0.25) * (1 - air * 0.55) * (1 - Math.hypot(fx, fy) * 0.12)
+        // Light on dark needs a little more strength to show; pixel art turns strength into dot density instead.
+        floor.material.opacity = (glow && style !== 'pixel' ? 0.2 : 0.14) * (1 - up * 0.25) * (1 - air * 0.55) * (1 - Math.hypot(fx, fy) * 0.12)
             * (1 - Math.min(1, pose.lift / 0.012) * 0.6);
         if (pixel && artPx) pixel.setDitherShift(pose.bob / artPx);
         face?.breathe(reduced ? 0 : up);                                   // eyes a touch brighter at the top
@@ -623,6 +638,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     function dispose() {
         disposed = true;
         pixel?.dispose();
+        darkMode.removeEventListener('change', onScheme);
         for (const { toon } of looks.values()) toon.dispose();
         drawLoop.stop();
         clearTimeout(blinkTimer);

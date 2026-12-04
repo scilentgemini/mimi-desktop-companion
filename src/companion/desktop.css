@@ -7,6 +7,7 @@
   --muted: #615b65;
   --line: #d7d2cc;
   --mauve: #8d029b;
+  --on-mauve: #fff; /* text on a mauve button */
   --font: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
   --mono: ui-monospace, 'SF Mono', 'Cascadia Code', Consolas, monospace;
   color-scheme: light;
@@ -19,6 +20,7 @@
     --muted: #a59fa9;
     --line: #3a3540;
     --mauve: #d26be0;
+    --on-mauve: #1d1a21; /* the dark-mode mauve is light: dark text reads better on it than white */
     color-scheme: dark;
   }
 }
@@ -72,15 +74,22 @@ body { user-select: none; -webkit-font-smoothing: antialiased; }
 /* Something she said by herself: click to answer it. */
 .bubble.answerable { cursor: pointer; }
 .bubble.answerable:hover { border-color: var(--ink); }
+/* Her buttons (yes / no, the welcome and update choices): her colours in light and dark, not the system's grey. */
+.bubble button {
+  border: 1px solid var(--line); background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink);
+  cursor: pointer; transition: border-color .15s;
+}
+.bubble button:hover { border-color: var(--ink); }
 /* "want me to open spotify?" yes / no */
 .bubble .confirm { display: flex; gap: 8px; margin-top: 8px; }
 .bubble .confirm button { padding: 5px 14px; font-size: 13px; border-radius: 999px; }
-.bubble .confirm .yes { background: var(--mauve); border-color: var(--mauve); color: #fff; }
+.bubble .confirm .yes { background: var(--mauve); border-color: var(--mauve); color: var(--on-mauve); }
 /* First-launch welcome (Welcome.tsx): her brain choices, stacked, with a small line under each. */
 .bubble .choices { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .bubble .choices button { padding: 7px 12px; font: 13px var(--font); border-radius: 12px; text-align: left; }
 .bubble .choices button small { display: block; font-size: 11px; opacity: 0.7; margin-top: 1px; }
-.bubble .choices .yes { background: var(--mauve); border-color: var(--mauve); color: #fff; }
+.bubble .choices .yes { background: var(--mauve); border-color: var(--mauve); color: var(--on-mauve); }
+.bubble .confirm .yes:hover, .bubble .choices .yes:hover { border-color: var(--ink); }
 .bubble .progress { height: 6px; margin-top: 8px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .bubble .progress i { display: block; height: 100%; background: var(--mauve); transition: width .4s; }
 /* Her ears: listening line, what you said, and the mic button next to the text box. */
