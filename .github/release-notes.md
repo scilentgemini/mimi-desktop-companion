@@ -13,26 +13,9 @@ written for Windows too but haven't been tried on it yet: if one doesn't work, t
 
 ## What's new
 
-- **Find your files.** "find the invoice i made last week", "where's my logo file?", "find my photos from
-  yesterday": she searches your home folder and lists the newest matches with *open* and *show in folder*. File
-  names stay on your computer: they never go to her brain.
-- **Work your computer.** "lock my screen", "turn off the screen", "put my mac to sleep", "dark mode",
-  "empty the trash", "quit spotify", "show me the desktop". Sleep and the trash are asked first, every time.
-- **Quick answers.** "how much space do i have?", "what's taking up space?", "am i online?", "how much memory is
-  free?", "why is my mac so slow?": answered straight from your computer, no brain needed.
-- File search no longer touches your folders itself (dates come from Spotlight), so macOS doesn't ask for folder
-  access, and she tells you if Spotlight is off.
-- **Hard moments.** If you tell her you might hurt yourself, she answers carefully and offers a **find a
-  helpline** button, then stays gentle for a while. Insults make her a little hurt instead of being echoed back,
-  and she never swears or slips into stiff "I cannot…" replies, whichever brain is answering.
-- **"what can you do?"** She answers from her real list of skills, so it's always up to date.
-- **A new icon:** her pixel-art self.
-- **Who she is:** Mimi now introduces herself as part of the Mauveine Tech family, and knows what Mauveine Tech
-  does, whichever brain is answering.
-- **Fixed: Stay put** (and Quiet / Hide for 1 hour) could be ignored right after she started, so she wandered
-  off until you changed a setting. She also no longer offers to move while staying put, or promises moves she
-  can't make.
-- **"Open her lab"** is hidden until her website is live.
-- New installs start **small** (Settings → Look → Size for bigger). If you already use her, your size stays.
-- **Open folders.** "open downloads", "open my mimi folder": standard folders open right away; for your own, she
-  opens the one with that name, or asks which one if you have several.
+- **Fixed: "Couldn't check: GitHub said 403"** in Settings → General. On a Mac, Mimi now looks for updates through
+  GitHub's releases feed instead of its API, which only allows a few checks an hour per internet address (so
+  homes and offices sharing one address could run out).
+
+Everything from 0.4.0 (finding files, computer controls, quick answers, hard moments, her new icon and more) is in
+the [0.4.0 notes](https://github.com/scilentgemini/mimi-desktop-companion/releases/tag/v0.4.0).

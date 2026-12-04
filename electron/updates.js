@@ -20,7 +20,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 const REPO = 'scilentgemini/mimi-desktop-companion';
 const PAGE = `https://github.com/${REPO}/releases`;
 // MIMI_UPDATE_FEED: a different releases list (same shape as GitHub's), only for testing the Mac swap locally.
-const FEED = process.env.MIMI_UPDATE_FEED ?? `https://api.github.com/repos/${REPO}/releases?per_page=10`;
+const FEED = process.env.MIMI_UPDATE_FEED;
 const mac = process.platform === 'darwin';
 // Launch Services' own tool: the macOS database behind app icons, names and "Open with".
 const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
@@ -37,21 +37,49 @@ const run = (file, args) => new Promise((res) => execFile(file, args, { timeout:
 
 // --- macOS ----------------------------------------------------------------------------------------------------
 
-/** The newest published release with a Mac update in it: { version, url, sha512, page } or null. */
+// latest-mac.yml (written by electron-builder): top-level `version`, `path` (the .zip) and its `sha512`.
+function readYml(text) {
+  const field = (k) => text.match(new RegExp(`^${k}: *'?([^'\\s]+)'?`, 'm'))?.[1];
+  const version = field('version'), path = field('path'), sha512 = field('sha512');
+  return version && sha512 && path?.endsWith('.zip') ? { version, path, sha512 } : null;
+}
+
+/**
+ * The newest published release with a Mac update in it: { version, url, sha512, page } or null.
+ *
+ * Not GitHub's API: it allows 60 requests an hour per internet address without logging in, so people sharing an
+ * address (an office, some internet providers) got "GitHub said 403". The releases feed and the download links are
+ * ordinary pages without that limit (Windows' updater reads the same feed). The feed lists published releases only
+ * (pre-releases included, drafts never).
+ */
 async function macLatest() {
+  if (FEED) return macLatestFromFeed();
+  const res = await net.fetch(`${PAGE}.atom`);
+  if (!res.ok) throw new Error(`GitHub said ${res.status}`);
+  const tags = [...new Set([...(await res.text()).matchAll(/\/releases\/tag\/([^"<\s]+)/g)].map((m) => decodeURIComponent(m[1])))]
+    .sort((a, b) => (newer(a, b) ? -1 : newer(b, a) ? 1 : 0));
+  // The newest release normally has it; an older one only if a newer release has no Mac build.
+  for (const tag of tags.slice(0, 5)) {
+    const r = await net.fetch(`${PAGE}/download/${tag}/latest-mac.yml`);
+    if (!r.ok) continue;
+    const yml = readYml(await r.text());
+    if (yml) return { version: yml.version, url: `${PAGE}/download/${tag}/${yml.path}`, sha512: yml.sha512, page: `${PAGE}/tag/${tag}` };
+  }
+  return null;
+}
+
+/** MIMI_UPDATE_FEED (local tests of the Mac swap only): a releases list shaped like GitHub's API answer. */
+async function macLatestFromFeed() {
   const res = await net.fetch(FEED, { headers: { Accept: 'application/vnd.github+json' } });
   if (!res.ok) throw new Error(`GitHub said ${res.status}`);
   let best = null;
   for (const rel of await res.json()) {
-    const yml = !rel.draft && rel.assets?.find((a) => a.name === 'latest-mac.yml');
-    if (!yml) continue;
-    const text = await (await net.fetch(yml.browser_download_url)).text();
-    // latest-mac.yml (written by electron-builder): top-level `version`, `path` (the .zip) and its `sha512`.
-    const field = (k) => text.match(new RegExp(`^${k}: *'?([^'\\s]+)'?`, 'm'))?.[1];
-    const version = field('version'), path = field('path'), sha512 = field('sha512');
-    const zip = rel.assets.find((a) => a.name === path);
-    if (!version || !sha512 || !zip || !path.endsWith('.zip')) continue;
-    if (!best || newer(version, best.version)) best = { version, url: zip.browser_download_url, sha512, page: rel.html_url };
+    const asset = !rel.draft && rel.assets?.find((a) => a.name === 'latest-mac.yml');
+    if (!asset) continue;
+    const yml = readYml(await (await net.fetch(asset.browser_download_url)).text());
+    const zip = yml && rel.assets.find((a) => a.name === yml.path);
+    if (!zip) continue;
+    if (!best || newer(yml.version, best.version)) best = { version: yml.version, url: zip.browser_download_url, sha512: yml.sha512, page: rel.html_url };
   }
   return best;
 }
