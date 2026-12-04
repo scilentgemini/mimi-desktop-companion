@@ -9,7 +9,6 @@
 // Opening is only possible for a file from the latest list, by its number in that list: the page never hands main
 // a path. Programs and scripts are shown in their folder instead of opened.
 import { execFile } from 'node:child_process';
-import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join, relative, sep } from 'node:path';
 
@@ -68,7 +67,36 @@ function macQuery(q, inside) {
   if (q.from && q.to) parts.push(`kMDItemFSContentChangeDate < $time.iso(${iso(dayStart(q.to))})`);
   return parts.join(' && ');
 }
-const macSearch = (q, inside) => run('/usr/bin/mdfind', ['-onlyin', home, macQuery(q, inside)]);
+// Spotlight hands back each match's date and type with its path, so she never touches the file itself: no
+// "Mimi would like to access your Documents" prompt. The date is printed the way your Mac shows times
+// ("2026-12-04 3:23:03 PM +0000", 12 or 24 hours, the AM/PM word in your language), so it's read loosely.
+const PM = /^(pm|p\.?m\.?|nachm\.?|下午|午後|오후|م|ب\.ظ)$/i, AM = /^(am|a\.?m\.?|vorm\.?|上午|午前|오전|ص|ق\.ظ)$/i;
+function macDate(s) {
+  const m = s.match(/(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2}):(\d{2})\s*([^\s+-]*)\s*([+-])(\d{2})(\d{2})/u);
+  if (!m) return 0;
+  let h = Number(m[4]);
+  if (PM.test(m[7]) && h < 12) h += 12;
+  if (AM.test(m[7]) && h === 12) h = 0;
+  const offset = (m[8] === '-' ? -1 : 1) * (Number(m[9]) * 60 + Number(m[10]));
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], h, +m[5], +m[6]) - offset * 60_000;
+}
+async function macSearch(q, inside) {
+  const lines = await run('/usr/bin/mdfind', ['-onlyin', home, '-attr', 'kMDItemFSContentChangeDate', '-attr', 'kMDItemContentType', macQuery(q, inside)]);
+  return lines.map((line) => {
+    const at = line.indexOf('   kMDItem');
+    const path = at < 0 ? line : line.slice(0, at);
+    const rest = at < 0 ? '' : line.slice(at);
+    const date = rest.match(/kMDItemFSContentChangeDate = (.*?)(?:\s{3}kMDItem|$)/)?.[1] ?? '';
+    return { path, modified: macDate(date), folder: /kMDItemContentType = public\.folder\b/.test(rest) };
+  });
+}
+
+/** Is Spotlight indexing your Mac? (Off = no results, and she should say why.) */
+export async function searchOff() {
+  if (process.platform !== 'darwin') return false;
+  const out = (await run('/usr/bin/mdutil', ['-s', '/System/Volumes/Data'], 5000)).join(' ');
+  return /disabled/i.test(out);
+}
 
 // --- Windows: Windows Search ----------------------------------------------------------------------------------
 function winSql(q, inside) {
@@ -82,14 +110,21 @@ function winSql(q, inside) {
   const at = (d) => d.toISOString().replace('T', ' ').replace(/\.\d+Z$/, '');
   if (q.from) parts.push(`System.DateModified >= '${at(dayStart(q.from))}'`);
   if (q.from && q.to) parts.push(`System.DateModified < '${at(dayStart(q.to))}'`);
-  return `SELECT TOP 2000 System.ItemPathDisplay FROM SystemIndex WHERE ${parts.join(' AND ')}`;
+  return `SELECT TOP 2000 System.ItemPathDisplay, System.DateModified, System.ItemType FROM SystemIndex WHERE ${parts.join(' AND ')}`;
 }
-function winSearch(q, inside) {
+async function winSearch(q, inside) {
   // Words are letters, digits, spaces, '.', '_' and '-' only (checkQuery), so they can't break out of the quotes.
   const script = `[Console]::OutputEncoding=[Text.Encoding]::UTF8;$c=New-Object -ComObject ADODB.Connection;`
     + `$c.Open("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';");`
-    + `$r=$c.Execute("${winSql(q, inside).replace(/"/g, '""')}");while(-not $r.EOF){$r.Fields.Item(0).Value;$r.MoveNext()}`;
-  return run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+    + `$r=$c.Execute("${winSql(q, inside).replace(/"/g, '""')}");`
+    // path <tab> date as ms since 1970 <tab> type ("Directory" for a folder): the index has them, so no file is touched.
+    + `while(-not $r.EOF){$d=$r.Fields.Item(1).Value;$ms=if($d){([DateTimeOffset]$d.ToUniversalTime()).ToUnixTimeMilliseconds()}else{0};`
+    + `$r.Fields.Item(0).Value+[char]9+$ms+[char]9+$r.Fields.Item(2).Value;$r.MoveNext()}`;
+  const lines = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+  return lines.map((line) => {
+    const [path, ms, type] = line.split('\t');
+    return { path, modified: Number(ms) || 0, folder: /^(directory|file folder|folder)$/i.test(type ?? '') };
+  });
 }
 
 // --- Both ------------------------------------------------------------------------------------------------------
@@ -99,18 +134,13 @@ const kindOf = (path, folder) => {
   return Object.keys(EXT).find((k) => EXT[k].includes(e)) ?? 'any';
 };
 
-/** Paths → your own files only, newest first, with what the list shows. */
-function tidy(paths, inside, skip = new Set()) {
+/** Matches → your own files only, newest first, with what the list shows. Nothing here opens or reads a file. */
+function tidy(found, inside, skip = new Set()) {
   const out = [];
-  for (const p of paths.slice(0, 3000)) {
+  for (const { path: p, modified, folder } of found.slice(0, 3000)) {
     const rel = relative(home, p);
-    if (!rel || rel.startsWith('..') || SKIP.test(sep + rel) || skip.has(p)) continue;
-    try {
-      const st = statSync(p);
-      out.push({ path: p, name: basename(p), where: dirname(rel) === '.' ? '~' : join('~', dirname(rel)), modified: st.mtimeMs, kind: kindOf(p, st.isDirectory()), inside });
-    } catch {
-      // gone since the index saw it
-    }
+    if (!p || !rel || rel.startsWith('..') || SKIP.test(sep + rel) || skip.has(p)) continue;
+    out.push({ path: p, name: basename(p), where: dirname(rel) === '.' ? '~' : join('~', dirname(rel)), modified, kind: kindOf(p, folder), inside });
   }
   const later = (f) => (LATER.test(f.path) ? 1 : 0);
   return out.sort((a, b) => later(a) - later(b) || b.modified - a.modified);
@@ -127,6 +157,7 @@ export async function findFiles(raw) {
   // Fewer than a full list by name: fill up with files that have the words inside (not for "any image from today").
   if (byName.length < SHOW && q.words.length) found = [...byName, ...tidy(await search(q, true), true, new Set(byName.map((f) => f.path)))];
   last = found.slice(0, SHOW).map((f) => f.path);
+  if (!found.length && (await searchOff())) return { files: [], total: 0, off: true };
   return { files: found.slice(0, SHOW).map(({ path: _p, ...f }) => f), total: found.length };
 }
 

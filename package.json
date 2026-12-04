@@ -2,7 +2,7 @@
   "name": "mimi-desktop",
   "productName": "Mimi",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "Mimi, the Mauveine Tech mascot, as a desktop companion (Electron).",
   "license": "SEE LICENSE IN LICENSE",
@@ -80,7 +80,7 @@
       "extendInfo": {
         "LSUIElement": true,
         "NSMicrophoneUsageDescription": "Mimi listens for \"mimi\" and for what you say to her, only if you turn listening on.",
-        "NSAppleEventsUsageDescription": "Mimi can play, pause and skip music in Spotify or Music when you ask her."
+        "NSAppleEventsUsageDescription": "Mimi can control music in Spotify or Music, switch dark mode, hide your windows and empty the trash when you ask her."
       }
     },
     "dmg": {

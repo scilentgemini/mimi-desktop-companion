@@ -11,6 +11,7 @@ import { dirname, join, normalize, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as updates from './updates.js';
 import * as files from './files.js';
+import { system, SYSTEM_ACTIONS } from './system.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEV_URL = process.env.MIMI_DEV_URL; // set by scripts/desktop.mjs
@@ -550,7 +551,7 @@ ipcMain.on('mimi:clickable', (_e, on) => win?.setIgnoreMouseEvents(!on, { forwar
 // --- Her hands: the few things she may do on your computer (src/brain/actions.ts) ---------------------------------
 // Checked again here, whatever the page sends: only these types, only plain app names and http(s) addresses, and
 // nothing goes through a shell where it can be avoided. Every action is written to actions.log (tray → Her memory).
-const ACTIONS = new Set(['open_app', 'open_website', 'web_search', 'play_pause', 'next_track', 'previous_track', 'volume_up', 'volume_down', 'mute']);
+const ACTIONS = new Set(['open_app', 'open_website', 'web_search', 'play_pause', 'next_track', 'previous_track', 'volume_up', 'volume_down', 'mute', ...SYSTEM_ACTIONS]);
 const SAFE_APP = /^[\p{L}\p{N} ._+&'()-]{1,60}$/u; // a name like "Visual Studio Code", never a path or a command
 const actionLog = () => join(app.getPath('userData'), 'actions.log');
 const run = (file, args) => new Promise((res) => execFile(file, args, { timeout: 8000, windowsHide: true }, (err, out) => res(err ? { error: err } : { out: String(out).trim() })));
@@ -568,6 +569,11 @@ const macPlayer = async () => {
 async function act(a) {
   if (!a || !ACTIONS.has(a.type)) return { ok: false, error: 'not something i can do' };
   const mac = process.platform === 'darwin', win32 = process.platform === 'win32';
+  if (SYSTEM_ACTIONS.includes(a.type)) {
+    if (a.type === 'quit_app' && !SAFE_APP.test(String(a.target ?? '').trim())) return { ok: false, error: 'that app name looks odd' };
+    // Her own app is never quit or hidden: "Mimi" when built, "Electron" while developing.
+    return system(a, { me: app.getName(), keep: [app.getName(), 'Electron'], restore: () => win?.showInactive() });
+  }
   switch (a.type) {
     case 'open_app': {
       const name = String(a.target ?? '').trim();

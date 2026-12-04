@@ -151,6 +151,8 @@ export function folderRequest(message: string): { known: KnownFolder } | { name:
   const what = ask[1].trim();
   const known = KNOWN.find(([re]) => re.test(what))?.[1];
   // Music and Photos are apps too: "open music" is the app, "open my music folder" the folder.
+  // "show me the desktop" means hide the windows (actions.ts show_desktop); "open desktop" is the folder.
+  if (known === 'desktop' && !ask[2] && /^(?:(?:please|can you|could you|mimi,?|hey mimi,?) )*show\b/.test(m)) return null;
   if (known && (ask[2] || !/^(music|photos?)$/.test(what))) return { known };
   if (known) return null;
   if (!ask[2]) return null;

@@ -14,6 +14,12 @@ Please tell us how it went with the **Windows test report** form under Issues.
 - **Find your files.** "find the invoice i made last week", "where's my logo file?", "find my photos from
   yesterday": she searches your home folder and lists the newest matches with *open* and *show in folder*. File
   names stay on your computer: they never go to her brain.
+- **Work your computer.** "lock my screen", "turn off the screen", "put my mac to sleep", "dark mode",
+  "empty the trash", "quit spotify", "show me the desktop". Sleep and the trash are asked first, every time.
+- **Quick answers.** "how much space do i have?", "what's taking up space?", "am i online?", "how much memory is
+  free?", "why is my mac so slow?": answered straight from your computer, no brain needed.
+- File search no longer touches your folders itself (dates come from Spotlight), so macOS doesn't ask for folder
+  access, and she tells you if Spotlight is off.
 - New installs start **small** (Settings → Look → Size for bigger). If you already use her, your size stays.
 - **Open folders.** "open downloads", "open my mimi folder": standard folders open right away; for your own, she
   opens the one with that name, or asks which one if you have several.

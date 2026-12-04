@@ -10,7 +10,7 @@ import { CloudflareEngine, OllamaEngine, TinyEngine } from '../brain/engines';
 import { Memory, type Kept } from '../brain/memory';
 import { looksLikeKeeping, mustKeepFirst, quietPart } from '../brain/keeper';
 import { pacedLoop } from '../body/paced';
-import { askedFor, askLine, doingLine, permissionKey, quickCommand, siteUrl, type Action } from '../brain/actions';
+import { askedFor, askEveryTime, askLine, doingLine, permissionKey, quickCommand, resultLine, siteUrl, type Action } from '../brain/actions';
 import { answerClock } from '../brain/moments';
 import { goodMoment, pickTopic } from '../brain/initiative';
 import { answerWhatImDoing, appNote, asksWhatImDoing, isQuietApp, kindOf, type CurrentApp } from '../brain/apps';
@@ -296,8 +296,9 @@ export function Companion() {
     warmHearing();
     ears.listenOnce().catch(earsFailed);
   };
-  // An action waiting for your yes (first time opening an app or website). In a ref too, for send().
-  type Pending = { a: Action; url?: string; key: string };
+  // An action waiting for your yes: the first time opening an app or website (`key` is remembered on yes), or one
+  // that's asked every time (sleep, emptying the trash: no key). In a ref too, for send().
+  type Pending = { a: Action; url?: string; key: string | null };
   const [confirming, setConfirming] = useState<Pending | null>(null);
   const pending = useRef<Pending | null>(null);
   const ask = (p: Pending | null) => { pending.current = p; setConfirming(p); };
@@ -407,7 +408,18 @@ export function Companion() {
   const runAction = async (a: Action, url?: string) => {
     const r = await desk.act({ ...a, url });
     stageRef.current?.react(r.ok ? 'nod' : 'look_around', true);
-    return r.ok ? doingLine(a) || 'done!' : `hmm, ${r.error}.`;
+    const info = r.info && typeof r.info === 'object' ? (r.info as Record<string, unknown>) : {};
+    if (!r.ok) return info.notOpen ? `${a.target} isn't open.` : `hmm, ${r.error}.`;
+    return resultLine(a, info) || doingLine(a) || 'done!';
+  };
+  /** Sleep and the trash: asked every time, saying what it means. `say` instead when there is nothing to ask. */
+  const askFirst = async (a: Action): Promise<{ ask: string } | { say: string }> => {
+    if (a.type === 'sleep') return { ask: 'put your computer to sleep now?' };
+    const r = await desk.act({ type: 'trash_count' });
+    if (!r.ok) return { say: `hmm, ${r.error}.` };
+    const n = Number((r.info as { count?: number } | undefined)?.count) || 0;
+    if (!n) return { say: 'your trash is already empty!' };
+    return { ask: `empty the trash? ${n === 1 ? 'the 1 thing' : `all ${n} things`} in it will be gone for good.` };
   };
   const batteryLine = async () => {
     const nav = navigator as Navigator & { getBattery?: () => Promise<{ level: number; charging: boolean }> };
@@ -423,7 +435,10 @@ export function Companion() {
     if (folder) return openFolder(id, message, folder);
     let text: string;
     if (a.type === 'battery') text = await batteryLine();
-    else {
+    else if (askEveryTime(a)) {
+      const q = await askFirst(a);
+      if ('ask' in q) { ask({ a, key: null }); text = q.ask; } else text = q.say;
+    } else {
       const url = a.type === 'open_website' ? siteUrl(a.target!) ?? undefined
         : a.type === 'web_search' ? `https://duckduckgo.com/?q=${encodeURIComponent(a.target!)}` : undefined;
       const key = permissionKey(a);
@@ -445,6 +460,7 @@ export function Companion() {
     const r = await desk.findFiles(q);
     if (id !== talkRef.current) return; // you moved on
     if (r.error) return answerDirectly(id, message, `hmm, i couldn't search: ${r.error}.`);
+    if (r.off) return answerDirectly(id, message, "i can't search: spotlight isn't indexing your mac. it's in system settings → spotlight.");
     const list = r.files ?? [];
     setFound(list.length ? list : null);
     stageRef.current?.react(list.length ? 'nod' : 'look_around', true);
@@ -476,6 +492,7 @@ export function Companion() {
     const r = await desk.findFiles({ words: [req.name], kind: 'folder', from: null, to: null });
     if (id !== talkRef.current) return;
     if (r.error) return answerDirectly(id, message, `hmm, i couldn't search: ${r.error}.`);
+    if (r.off) return answerDirectly(id, message, "i can't search: spotlight isn't indexing your mac. it's in system settings → spotlight.");
     const list = r.files ?? [];
     const exact = list.flatMap((f, i) => (f.name.toLowerCase() === req.name.toLowerCase() ? [i] : []));
     if (exact.length === 1) {
@@ -502,9 +519,17 @@ export function Companion() {
     if (!p) return;
     const id = ++talkRef.current;
     setReplying(true);
-    let text = "okay, i won't.";
+    let text = askEveryTime(p.a) ? 'okay, leaving it.' : "okay, i won't.";
+    if (yes && p.a.type === 'sleep') {
+      // Say goodnight first: once the computer sleeps, nothing more gets said.
+      await answerDirectly(id, message, resultLine(p.a));
+      await new Promise((r) => setTimeout(r, 1500));
+      const r = await desk.act(p.a);
+      if (!r.ok) say(`hmm, ${r.error}.`, { force: true });
+      return;
+    }
     if (yes) {
-      desk.allow(p.key);
+      if (p.key) desk.allow(p.key);
       text = await runAction(p.a, p.url);
     }
     await answerDirectly(id, message, text);
@@ -1344,7 +1369,7 @@ export function Companion() {
                 <span className="kind" aria-hidden="true">{FILE_ICON[f.kind]}</span>
                 <span className="file">
                   <b title={f.name}>{f.name}</b>
-                  <small title={f.where}>{whenLabel(f.modified)}{f.inside ? ' · words inside' : ''} · {f.where}</small>
+                  <small title={f.where}>{f.modified ? `${whenLabel(f.modified)} · ` : ''}{f.inside ? 'words inside · ' : ''}{f.where}</small>
                 </span>
                 <button type="button" onClick={() => openFound(i, 'open')}>open</button>
                 <button type="button" onClick={() => openFound(i, 'show')} title="show in its folder">show</button>

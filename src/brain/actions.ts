@@ -1,6 +1,8 @@
 // Mimi's hands: the few things she may DO on your computer. A fixed list on purpose: she can open an app or a
 // website, search the web, find your files (list them; you click to open one: files.ts), control music and volume,
-// and check the battery. Never commands, messages or payments, and she never reads, changes or deletes a file.
+// check the battery, and work the computer itself (lock, screen off, sleep, dark mode, empty the trash, quit an app,
+// show the desktop) or answer about it (free space, online, memory, CPU). Never commands typed by you, messages or
+// payments, and she never reads, changes or deletes a file (emptying the trash is asked first, every time).
 //
 // Two ways a message becomes an action, both checked against this list before anything runs:
 //   - quickCommand(): fixed phrases ("pause", "skip this song", "louder") handled by code: instant and always right.
@@ -13,11 +15,14 @@ export const ACTION_TYPES = [
   'open_app', 'open_website', 'web_search', 'find_file',
   'play_pause', 'next_track', 'previous_track',
   'volume_up', 'volume_down', 'mute', 'battery',
+  // The computer itself (electron/system.js): controls, then quick answers.
+  'lock_screen', 'screen_off', 'sleep', 'dark_mode', 'light_mode', 'switch_theme', 'empty_trash', 'quit_app', 'show_desktop',
+  'storage', 'disk_space', 'online', 'memory', 'cpu',
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 export type Action = { type: ActionType; target?: string };
 
-const TARGETED: ActionType[] = ['open_app', 'open_website', 'web_search', 'find_file'];
+const TARGETED: ActionType[] = ['open_app', 'open_website', 'web_search', 'find_file', 'quit_app'];
 
 /** Fixed commands, matched by code. Only whole, clear requests: "i love this song" is not "skip". */
 export function quickCommand(message: string): Action | null {
@@ -34,7 +39,81 @@ export function quickCommand(message: string): Action | null {
     [/ (how much battery|battery (level|left|status)|whats my battery|hows my battery|am i charging)/, 'battery'],
   ];
   for (const [re, type] of rules) if (re.test(m)) return { type };
+  return systemCommand(m, please);
+}
+
+// Things that sound like "quit X" but aren't apps.
+const NOT_APPS = /^(it|this|that|this one|that one|the chat|chat|you|yourself|mimi|now|already|everything|all|it all|the window|window|this window|tab|this tab|smoking|drinking|my job|the job|job|school|college|being|trying|while|for today|for now)$/;
+
+/** The computer itself: lock, screen off, sleep, theme, trash, quit an app, desktop; space, online, memory, CPU. */
+function systemCommand(m: string, please: string): Action | null {
+  const whole = (body: string) => new RegExp(`^ ${please}${body}( now)?( please)? $`);
+  const device = '(my |the |this )?(computer|mac|macbook|laptop|pc|machine)';
+  const rules: [RegExp, ActionType][] = [
+    // Controls: the whole message is the command, so "i forgot to lock my bike" is not one.
+    [whole(`lock( it| up| ${device}| (my |the )?screen)?`), 'lock_screen'],
+    [whole('(turn|switch|shut) (off )?(the |my )?(screen|display|monitor)( off)?|(screen|display|monitor) off'), 'screen_off'],
+    [whole(`(put |send )${device} to sleep|sleep ${device}|(make |let )${device} (go to )?sleep|${device} (go to )?sleep`), 'sleep'],
+    [whole('((turn|switch) on |switch to |use |enable |go |turn |change to )?dark (mode|theme)( on)?|(turn|switch) off light (mode|theme)|(turn|switch) light (mode|theme) off'), 'dark_mode'],
+    [whole('((turn|switch) on |switch to |use |enable |go |turn |change to )?light (mode|theme)( on)?|(turn|switch) off dark (mode|theme)|(turn|switch) dark (mode|theme) off'), 'light_mode'],
+    [whole('(toggle|switch|flip|change) (the )?(theme|appearance|dark mode|light mode|dark light mode)'), 'switch_theme'],
+    [whole('(empty|clear|clean) (out )?(the |my )?(trash|bin|recycle bin|trash can|rubbish bin)|take out the trash'), 'empty_trash'],
+    [whole('(show (me )?(the |my )?desktop|hide (all |all my |my |every )?(windows?|apps|everything)|minimi[sz]e (everything|all|all( my)? windows)|clear (my |the )?screen)'), 'show_desktop'],
+    // Questions: a clear phrase anywhere in the message.
+    [/ (what s|whats|what is|whos|who is) (taking|using|eating|hogging) (up )?(all )?(my |the )?(space|storage|disk)| (manage|open|show( me)?) (my )?storage /, 'storage'],
+    [/ how much (free |disk |storage )?(space|storage) (do i have|have i got|is left|left|is free|free|on my|do i have left)| how much (disk|free|storage) space| (free|disk) space | (is|how full is) (my |the )?(disk|drive|storage|ssd|hard drive|computer|mac|laptop) (full|almost full)| how full is (my |the )?(disk|drive|storage|ssd|hard drive|computer|mac|laptop) | am i (running )?out of (space|storage)/, 'disk_space'],
+    [/ am i (online|offline|connected)| (is|s) (the |my )?(internet|wifi|wi fi|network|connection) (working|down|up|ok|okay|on|off|out)| (do i have|is there|have i got) (the )?(internet|a connection|wifi|wi fi|signal)| (internet|wifi|wi fi) (check|status) | whats my connection/, 'online'],
+    [/ how much (memory|ram)| (memory|ram) (usage|left|free|use|pressure)| (whats|what is|who is|whos) (using|eating|hogging) (all )?(my |the )?(memory|ram)| is my (memory|ram) full/, 'memory'],
+    [/ (cpu|processor) (usage|load|use)| how busy is (my |the )?(cpu|processor|computer|mac|laptop|pc)| (whats|what is|who is|whos) (using|eating|hogging) (all )?(my |the )?(cpu|processor)| why is my (computer|mac|macbook|laptop|pc|fan) (so |being )?(slow|hot|loud|laggy|lagging)| (my )?(fans?|computer|mac|laptop) (is |are )?(so )?(loud|hot) /, 'cpu'],
+  ];
+  for (const [re, type] of rules) if (re.test(m)) return { type };
+  // "quit spotify", "close zoom": a running app, by the name you use (main finds it among open apps).
+  const quit = m.match(new RegExp(`^ ${please}(quit|close|exit|shut down|kill) (the app |the program |app )?(.+?)( app| application| program)?( please| for me)? $`));
+  if (quit && !NOT_APPS.test(quit[3]) && quit[3].length <= 40) return { type: 'quit_app', target: quit[3] };
   return null;
+}
+
+/** Asked every time (never remembered): putting the computer to sleep, emptying the trash. */
+export const askEveryTime = (a: Action) => a.type === 'sleep' || a.type === 'empty_trash';
+
+const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0)} GB` : `${Math.round(bytes / 1e6)} MB`);
+type Info = Record<string, unknown> & { top?: { name: string; value: number } | null };
+
+/** What she says after one of the computer's controls or answers, from what main found out. '' = use doingLine. */
+export function resultLine(a: Action, info: Info = {}): string {
+  switch (a.type) {
+    case 'lock_screen':
+      if (info.note === 'nopassword') return "screen's off, but your computer doesn't ask for a password, so it isn't really locked. you can turn that on in system settings → lock screen.";
+      if (info.note === 'delay') return `screen's off. it only locks after ${Math.max(1, Math.round(Number(info.seconds) / 60))} min though (system settings → lock screen makes it instant).`;
+      return 'locked! see you soon.';
+    case 'screen_off': return 'screen off! move the mouse to wake it.';
+    case 'sleep': return 'night night, computer!';
+    case 'dark_mode': case 'light_mode': case 'switch_theme': return info.dark ? 'dark mode on!' : 'light mode on!';
+    case 'empty_trash': return 'trash emptied!';
+    case 'quit_app': return `closed ${info.app ?? a.target}!`;
+    case 'show_desktop': return "there's your desktop!";
+    case 'storage': return 'opening storage settings: it shows what takes up the most.';
+    case 'disk_space': {
+      const free = Number(info.free), total = Number(info.total);
+      if (!total) return '';
+      return `you have ${size(free)} free of ${size(total)}.${free / total < 0.1 ? " that's getting tight! say \"what's taking up space?\" and i'll show you." : ''}`;
+    }
+    case 'online':
+      if (!info.network) return "you're offline: no network at all.";
+      if (!info.online) return "you're on a network, but the internet isn't answering.";
+      return `yep, you're online${info.via === 'wifi' ? ' over wi-fi' : info.via === 'cable' ? ' over a cable' : info.via === 'phone' ? " through your phone" : ''}!`;
+    case 'memory': {
+      const pct = Number(info.freePct);
+      const top = info.top && info.top.value > 0 ? ` ${info.top.name} uses the most (${size(info.top.value)}).` : '';
+      return `${pct}% of your memory is free.${top}${pct < 15 ? ' closing a few apps would help.' : ''}`;
+    }
+    case 'cpu': {
+      const busy = Number(info.busy);
+      const top = info.top && info.top.value >= 5 ? ` ${info.top.name} is the busiest.` : '';
+      return `your processor is ${busy}% busy.${top}${busy < 15 ? " it's taking it easy." : ''}`;
+    }
+    default: return '';
+  }
 }
 
 /**
@@ -54,6 +133,17 @@ export function askedFor(a: Action, message: string): boolean {
       return says(/\b(volume|louder|quieter|softer|loud|quiet|sound|mute|unmute|turn (it )?(up|down))\b/);
     case 'play_pause': case 'next_track': case 'previous_track':
       return says(/\b(music|song|track|play|pause|resume|stop|skip|next|previous|spotify|album|playlist)\b/);
+    case 'lock_screen': return says(/\block/);
+    case 'screen_off': return says(/\b(screen|display|monitor)\b/);
+    case 'sleep': return says(/\bsleep\b/) && says(/\b(computer|mac|macbook|laptop|pc|machine)\b/);
+    case 'dark_mode': case 'light_mode': case 'switch_theme': return says(/\b(dark|light|theme|appearance)\b/);
+    case 'empty_trash': return says(/\b(trash|bin|recycle)\b/);
+    case 'quit_app': { const name = (a.target ?? '').toLowerCase().split(/\s/)[0]; return says(/\b(quit|close|exit|shut|kill)\b/) && name.length >= 2 && m.includes(name); }
+    case 'show_desktop': return says(/\b(desktop|hide|minimi[sz]e|windows)\b/);
+    case 'storage': case 'disk_space': return says(/\b(space|storage|disk|drive|full|ssd)\b/);
+    case 'online': return says(/\b(online|offline|internet|wi-?fi|connected|connection|network)\b/);
+    case 'memory': return says(/\b(memory|ram)\b/);
+    case 'cpu': return says(/\b(cpu|processor|slow|busy|fans?|hot|loud|lag)/);
     case 'open_app': case 'open_website': {
       // The thing to open must be in what you said: "open figma" → figma. Its first word is enough ("youtube" for
       // "youtube.com", "visual" for "visual studio code").
@@ -119,5 +209,6 @@ export function doingLine(a: Action): string {
     case 'volume_down': return 'a bit quieter.';
     case 'mute': return 'done.';
     case 'battery': return ''; // she answers with the number instead
+    default: return ''; // the computer's controls: resultLine
   }
 }

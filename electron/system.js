@@ -1,0 +1,241 @@
+// Her controls for the computer itself, and quick answers about it: lock, screen off, sleep, dark/light mode, empty
+// the trash, quit an app, hide everything; free space, online, memory, CPU. A fixed list (main's act() only calls
+// these by name), nothing typed by you reaches a command except an app's name, and only to find a running app.
+//
+// Sleep and emptying the trash are asked first by the page every time (src/brain/actions.ts askEveryTime).
+// Each one: macOS first (it's tested there), then Windows.
+import { net, nativeTheme, shell } from 'electron';
+import { execFile } from 'node:child_process';
+import { promises as dns } from 'node:dns';
+import { statfs } from 'node:fs/promises';
+import { cpus, homedir, totalmem, freemem } from 'node:os';
+
+const mac = process.platform === 'darwin', win32 = process.platform === 'win32';
+const run = (file, args, ms = 8000) => new Promise((res) => execFile(file, args, { timeout: ms, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+  (err, out, errOut) => res(err ? { error: err, out: String(out ?? '').trim(), err: String(errOut ?? '').trim() } : { out: String(out).trim(), err: String(errOut ?? '').trim() })));
+const osa = (script, lang) => run('/usr/bin/osascript', [...(lang ? ['-l', lang] : []), '-e', script]);
+const ps = (script, ms) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], ms);
+const nope = (what) => ({ ok: false, error: `i can't ${what} on this system yet` });
+const failed = (r, why = "that didn't work") => (r.error ? { ok: false, error: why } : null);
+
+// --- Controls ----------------------------------------------------------------------------------------------------
+
+/**
+ * Lock: on a Mac there's no command that locks, but turning the screen off does once the Mac asks for the password
+ * right away (Lock Screen settings). So she checks that first and says when it isn't so.
+ */
+async function lock() {
+  if (mac) {
+    const s = await run('/usr/sbin/sysadminctl', ['-screenLock', 'status']);
+    const said = `${s.out} ${s.err}`; // it reports on stderr
+    const delay = said.match(/delay is (\d+) seconds/)?.[1];
+    const off = /screenLock is off/i.test(said);
+    const r = await run('/usr/bin/pmset', ['displaysleepnow']);
+    if (r.error) return { ok: false, error: "that didn't work" };
+    if (off) return { ok: true, info: { note: 'nopassword' } };
+    if (delay) return { ok: true, info: { note: 'delay', seconds: Number(delay) } };
+    return { ok: true };
+  }
+  if (win32) return failed(await run('rundll32.exe', ['user32.dll,LockWorkStation'])) ?? { ok: true };
+  return nope('lock the screen');
+}
+
+async function screenOff() {
+  if (mac) return failed(await run('/usr/bin/pmset', ['displaysleepnow'])) ?? { ok: true };
+  // SC_MONITORPOWER 2 = off, sent to every window like the system does; moving the mouse wakes it.
+  if (win32) return failed(await ps(`$s = Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern int SendMessage(int h, int m, int w, int l);' -Name S -Namespace W -PassThru; $s::SendMessage(0xFFFF, 0x0112, 0xF170, 2) | Out-Null`)) ?? { ok: true };
+  return nope('turn the screen off');
+}
+
+async function sleepNow() {
+  if (mac) return failed(await run('/usr/bin/pmset', ['sleepnow'])) ?? { ok: true };
+  // Suspend (not hibernate), the same as Start → Power → Sleep.
+  if (win32) return failed(await ps("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false) | Out-Null")) ?? { ok: true };
+  return nope('put the computer to sleep');
+}
+
+/** dark: true / false, or null to switch to the other one. */
+async function theme(dark) {
+  const want = dark ?? !nativeTheme.shouldUseDarkColors;
+  if (mac) {
+    const r = await osa(`tell application "System Events" to tell appearance preferences to set dark mode to ${want}`);
+    return r.error ? { ok: false, error: 'macOS didn\'t let me (System Settings → Privacy & Security → Automation → Mimi → System Events)' } : { ok: true, info: { dark: want } };
+  }
+  if (win32) {
+    const v = want ? 0 : 1; // the registry stores "uses light theme"
+    const key = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize';
+    const r = await ps(`Set-ItemProperty -Path '${key}' -Name AppsUseLightTheme -Value ${v} -Type Dword; Set-ItemProperty -Path '${key}' -Name SystemUsesLightTheme -Value ${v} -Type Dword`);
+    return failed(r) ?? { ok: true, info: { dark: want } };
+  }
+  return nope('change the theme');
+}
+
+/** How many things are in the trash (asked before emptying it). null = couldn't tell. */
+async function trashCount() {
+  if (mac) {
+    // Through Finder: the Trash folder itself is off limits to apps without Full Disk Access.
+    const r = await osa('tell application "Finder" to count items of trash');
+    if (r.error) return { ok: false, error: 'macOS didn\'t let me look (System Settings → Privacy & Security → Automation → Mimi → Finder)' };
+    return { ok: true, info: { count: Number(r.out) || 0 } };
+  }
+  if (win32) {
+    const r = await ps('(New-Object -ComObject Shell.Application).NameSpace(10).Items().Count');
+    return r.error ? { ok: false, error: "i couldn't look in the recycle bin" } : { ok: true, info: { count: Number(r.out) || 0 } };
+  }
+  return nope('look in the trash');
+}
+
+async function emptyTrash() {
+  if (mac) {
+    const r = await osa('tell application "Finder" to empty trash');
+    return r.error ? { ok: false, error: "Finder didn't empty it" } : { ok: true };
+  }
+  if (win32) return failed(await ps('Clear-RecycleBin -Force -ErrorAction Stop', 60_000), "the recycle bin didn't empty") ?? { ok: true };
+  return nope('empty the trash');
+}
+
+/**
+ * Quit a running app the normal way (it can still ask you to save). Only apps that are open: a name that doesn't
+ * match one is just "not open". Never a force quit.
+ */
+async function quitApp(name, me) {
+  const want = name.toLowerCase().replace(/\.app$|\.exe$/, '');
+  if (mac) {
+    // AppKit's own "quit" (what the Dock does), no Automation permission needed. The name travels as JSON data.
+    const script = `ObjC.import("AppKit"); var want = ${JSON.stringify(want)}, me = ${JSON.stringify(me.toLowerCase())};`
+      + 'var hit = $.NSWorkspace.sharedWorkspace.runningApplications.js.filter(function (a) { var n = a.localizedName.js.toLowerCase();'
+      + ' return a.activationPolicy == 0 && n !== me && n !== "finder" && (n === want || n.replace(/\\s+/g, "") === want.replace(/\\s+/g, "")); });'
+      + 'hit.forEach(function (a) { a.terminate; }); hit.length ? hit[0].localizedName.js : ""';
+    const r = await osa(script, 'JavaScript');
+    if (r.error) return { ok: false, error: "that didn't work" };
+    return r.out ? { ok: true, info: { app: r.out } } : { ok: false, error: `${name} isn't open`, info: { notOpen: true } };
+  }
+  if (win32) {
+    // CloseMainWindow = clicking its X: the app can still ask to save. Matched by process or window name.
+    const r = await ps(`$w = ${psString(want)}; $p = Get-Process | ? { $_.MainWindowHandle -ne 0 -and ($_.ProcessName -eq $w -or $_.MainWindowTitle -like "*$w*" -or $_.Description -eq $w) }; `
+      + 'if ($p) { $p | % { [void]$_.CloseMainWindow() }; ($p | Select -First 1).ProcessName } else { "" }');
+    if (r.error) return { ok: false, error: "that didn't work" };
+    return r.out ? { ok: true, info: { app: r.out } } : { ok: false, error: `${name} isn't open`, info: { notOpen: true } };
+  }
+  return nope('quit apps');
+}
+const psString = (s) => `'${s.replace(/'/g, "''")}'`; // a PowerShell string literal: nothing inside it runs
+
+/** Hide every app so you see the desktop (she stays). `keep` = her own app's names. */
+async function showDesktop(keep, restore) {
+  if (mac) {
+    const names = keep.map((n) => JSON.stringify(n)).join(', ');
+    const r = await osa(`tell application "System Events" to set visible of (every process whose visible is true and background only is false and name is not in {${names}, "Finder"}) to false`);
+    return r.error ? { ok: false, error: 'macOS didn\'t let me (System Settings → Privacy & Security → Automation → Mimi → System Events)' } : { ok: true };
+  }
+  if (win32) {
+    const r = await ps('(New-Object -ComObject Shell.Application).MinimizeAll()');
+    setTimeout(restore, 400); // that minimises her too: she comes straight back
+    return failed(r) ?? { ok: true };
+  }
+  return nope('hide your windows');
+}
+
+async function openStorage() {
+  const url = mac ? 'x-apple.systempreferences:com.apple.settings.Storage' : win32 ? 'ms-settings:storagesense' : null;
+  if (!url) return nope('show what takes up space');
+  await shell.openExternal(url);
+  return { ok: true };
+}
+
+// --- Quick answers -----------------------------------------------------------------------------------------------
+
+async function diskSpace() {
+  const s = await statfs(homedir());
+  return { ok: true, info: { free: s.bavail * s.bsize, total: s.blocks * s.bsize } };
+}
+
+/** Online = the network is up and a name can be looked up. Plus how you're connected. */
+async function online() {
+  const up = net.isOnline();
+  const reach = up && await Promise.race([dns.lookup('www.apple.com').then(() => true, () => false), new Promise((r) => setTimeout(() => r(false), 3000))]);
+  let via = '';
+  if (mac) {
+    const dev = (await run('/sbin/route', ['-n', 'get', 'default'])).out?.match(/interface:\s*(\S+)/)?.[1];
+    if (dev) {
+      const ports = (await run('/usr/sbin/networksetup', ['-listallhardwareports'])).out ?? '';
+      const port = ports.split(/\n\s*\n/).find((b) => new RegExp(`Device: ${dev}\\b`).test(b))?.match(/Hardware Port: (.+)/)?.[1] ?? '';
+      via = /wi-?fi|airport/i.test(port) ? 'wifi' : /ethernet|thunderbolt|lan|usb/i.test(port) ? 'cable' : /iphone|bluetooth/i.test(port) ? 'phone' : dev.startsWith('utun') ? 'vpn' : '';
+    }
+  } else if (win32) {
+    const r = await ps('(Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1 | Get-NetAdapter).PhysicalMediaType');
+    via = /802\.11|wireless/i.test(r.out ?? '') ? 'wifi' : /802\.3/.test(r.out ?? '') ? 'cable' : '';
+  }
+  return { ok: true, info: { online: !!reach, network: up, via } };
+}
+
+/** Top apps by a column of `ps`, helpers added to their app ("Google Chrome Helper (Renderer)" → Google Chrome). */
+async function topApp(by, me) {
+  if (mac) {
+    const r = await run('/bin/ps', ['-Aco', `${by === 'cpu' ? '%cpu' : 'rss'}=,comm=`]);
+    const sum = new Map();
+    for (const line of (r.out ?? '').split('\n')) {
+      const m = line.trim().match(/^([\d.]+)\s+(.+)$/);
+      if (!m) continue;
+      const name = m[2].replace(/\s+(Helper|Web Content|Networking|GPU Process|Renderer).*$/i, '').trim();
+      if (!name || name.toLowerCase() === me.toLowerCase() || /^(kernel_task|WindowServer|launchd|mds.*|ps)$/.test(name)) continue;
+      sum.set(name, (sum.get(name) ?? 0) + Number(m[1]));
+    }
+    const [name, v] = [...sum].sort((a, b) => b[1] - a[1])[0] ?? [];
+    return name ? { name, value: by === 'cpu' ? v / cpus().length : v * 1024 } : null; // ps %cpu is per core
+  }
+  if (win32) {
+    const col = by === 'cpu' ? 'CPU' : 'WorkingSet64';
+    const r = await ps(`Get-Process | ? { $_.ProcessName -notin @('Idle','System','Memory Compression',${psString(me)}) } | Group-Object ProcessName | % { [pscustomobject]@{ n = $_.Name; v = ($_.Group | Measure-Object ${col} -Sum).Sum } } | Sort-Object v -Descending | Select -First 1 | % { $_.n + [char]9 + $_.v }`);
+    const [name, v] = (r.out ?? '').split('\t');
+    return name ? { name, value: Number(v) || 0 } : null;
+  }
+  return null;
+}
+
+async function memory(me) {
+  let freePct = Math.round((freemem() / totalmem()) * 100);
+  if (mac) {
+    // "free memory" on a Mac counts caches the system can drop at once; memory_pressure knows the real figure.
+    const pct = (await run('/usr/bin/memory_pressure', ['-Q'])).out?.match(/free percentage:\s*(\d+)%/)?.[1];
+    if (pct) freePct = Number(pct);
+  }
+  return { ok: true, info: { freePct, total: totalmem(), top: await topApp('mem', me) } };
+}
+
+/** How busy the processor is over half a second, and who's keeping it busy. */
+async function cpu(me) {
+  const take = () => cpus().reduce((a, c) => { const t = Object.values(c.times).reduce((x, y) => x + y, 0); return { idle: a.idle + c.times.idle, all: a.all + t }; }, { idle: 0, all: 0 });
+  const a = take();
+  await new Promise((r) => setTimeout(r, 500));
+  const b = take();
+  const busy = Math.round(100 * (1 - (b.idle - a.idle) / Math.max(1, b.all - a.all)));
+  return { ok: true, info: { busy, top: await topApp('cpu', me) } };
+}
+
+// --- The list main's act() calls -----------------------------------------------------------------------------
+
+export const SYSTEM_ACTIONS = ['lock_screen', 'screen_off', 'sleep', 'dark_mode', 'light_mode', 'switch_theme', 'empty_trash', 'trash_count',
+  'quit_app', 'show_desktop', 'disk_space', 'storage', 'online', 'memory', 'cpu'];
+
+/** `me`: her own app's name (never quit, hidden or counted); `restore`: bring her windows back (Windows). */
+export async function system(a, { me, keep, restore }) {
+  switch (a.type) {
+    case 'lock_screen': return lock();
+    case 'screen_off': return screenOff();
+    case 'sleep': return sleepNow();
+    case 'dark_mode': return theme(true);
+    case 'light_mode': return theme(false);
+    case 'switch_theme': return theme(null);
+    case 'trash_count': return trashCount();
+    case 'empty_trash': return emptyTrash();
+    case 'quit_app': return quitApp(String(a.target ?? ''), me);
+    case 'show_desktop': return showDesktop(keep, restore);
+    case 'storage': return openStorage();
+    case 'disk_space': return diskSpace();
+    case 'online': return online();
+    case 'memory': return memory(me);
+    case 'cpu': return cpu(me);
+  }
+  return { ok: false, error: 'not something i can do' };
+}

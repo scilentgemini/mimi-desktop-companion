@@ -154,6 +154,13 @@ It's charming, but much less clever.
 | "open downloads", "open my documents folder", "open my mimi folder" | opens it. Downloads, Documents, Desktop, Pictures, Videos and your home folder directly (Music and Photos need the word *folder*: "open music" is the app); any other folder by name, or a list to pick from if there are several |
 | "pause", "skip this song", "louder", "mute" | controls your music (Spotify or Music on a Mac) and volume |
 | "how much battery do i have?" | tells you |
+| "lock my screen", "turn off the screen", "put my mac to sleep" | does it (sleep is asked first, every time). On a Mac, locking turns the screen off; she tells you if your Mac doesn't ask for the password right away |
+| "dark mode", "light mode", "toggle dark mode" | switches your computer's appearance |
+| "empty the trash" | asks first, every time, with how many things are in it |
+| "quit spotify", "close zoom" | quits an open app the normal way (it can still ask you to save) |
+| "show me the desktop", "hide everything" | hides your windows (she stays) |
+| "how much space do i have?", "what's taking up space?" | free space on your disk; the second opens your system's Storage settings |
+| "am i online?", "how much memory is free?", "why is my mac so slow?" | answers from your computer: online and over Wi-Fi or a cable, free memory and the app using the most, how busy the processor is and what's keeping it busy |
 | Say **"mimi, …"** (with *Listen for "mimi"* on) | wiggles her ears, listens to your sentence, and answers it like a typed message |
 | `Cmd+Shift+Enter` (Mac) / `Ctrl+Shift+Enter` (Windows), or 🎙 in her chat bubble | listens to one sentence (tap to talk, no always-on microphone) |
 | "what do you remember about me?" | tells you; "forget that …" makes her forget it |
@@ -195,7 +202,8 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   still": she never learns **which** keys you press, and nothing you type outside her chat bubble reaches her.
 - **What she can't do:** see your screen, read other apps or windows, or read, change or delete your files.
 - **Finding files** (only when you ask): she searches your home folder with your computer's own index (Spotlight on
-  a Mac, Windows Search on Windows), skipping hidden folders, Library / AppData and app internals. The list of files
+  a Mac, Windows Search on Windows), skipping hidden folders, Library / AppData and app internals. Names, dates and
+  kinds come from the index, so she never opens your folders herself (and macOS doesn't ask for folder access). The list of files
   stays in her bubble: file names never go to her brain, so with Cloudflare only your sentence is sent, as with any
   message. She opens a file only when you click it, and programs or scripts are shown in their folder, never run.
 - **Which app you're in** only if you turn on *Notice which app I'm using*: then she learns the app's **name**
@@ -208,8 +216,12 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   **Forget everything**. Her mood, wants, position and your settings live in the same folder:
   `~/Library/Application Support/Mimi` on a Mac, `%APPDATA%\Mimi` on Windows. Delete it to give her a fresh start.
 - **What she can do on your computer** is a fixed list: open apps and websites, search the web (DuckDuckGo), play,
-  pause or skip music, change the volume, check the battery, find your files. Nothing else: no changing files, no
-  messages, no purchases, no settings, no commands. She asks before opening an app or website the first time; every action is written to
+  pause or skip music, change the volume, check the battery, find your files, lock the screen, turn it off, put the
+  computer to sleep, switch dark mode, empty the trash, quit an open app, hide your windows, and answer about free
+  space, the internet, memory and the processor. Nothing else: no changing files, no messages, no purchases, no
+  commands. She asks before opening an app or website the first time, and before sleep or emptying the trash every
+  time. On a Mac, dark mode and hiding windows need your OK for *System Events* once, and the trash for *Finder*
+  (macOS asks). Every action is written to
   `actions.log` (Settings → Privacy & memory → Open action log).
 - **Her voice** uses your system's built-in voices, so nothing is sent anywhere.
 - **Her ears** (only if you use voice): speech is recognised on your computer with [Vosk](https://alphacephei.com/vosk).

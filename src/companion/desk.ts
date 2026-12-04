@@ -21,7 +21,7 @@ export type Desk = {
   cross(x: number, y: number): void;
   screenNow(): Promise<Rect & { screens: Rect[] }>;
   /** Find your files (electron/files.js). Names and folders come back; the paths stay in main. */
-  findFiles(q: FileQuery): Promise<{ files?: FoundFile[]; total?: number; error?: string }>;
+  findFiles(q: FileQuery): Promise<{ files?: FoundFile[]; total?: number; off?: boolean; error?: string }>;
   /** Open (or show in its folder) the n-th file of the latest list. Programs are always only shown. */
   /** Open one of the standard folders (Downloads, Documents, …). */
   openKnownFolder(name: KnownFolder): Promise<{ ok: boolean; error?: string }>;
@@ -65,7 +65,8 @@ export type Desk = {
   onMemoryWiped: On<void>;
   focus(): void;
   /** Do one of her allowed actions (main checks it again). `url` for websites and searches. */
-  act(action: Action & { url?: string }): Promise<{ ok: boolean; error?: string; info?: string }>;
+  /** `info`: what main found out (volume as text; free space, memory, … as an object for actions.ts resultLine). */
+  act(action: (Action | { type: 'trash_count' }) & { url?: string }): Promise<{ ok: boolean; error?: string; info?: unknown }>;
   /** You said yes to opening this app/site: she won't ask again ("app:spotify", "site:youtube.com"). */
   allow(key: string): void;
   /** Her ears' speech model: downloaded once (~40 MB), then read from her data folder. */

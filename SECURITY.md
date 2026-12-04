@@ -33,6 +33,11 @@ Reports about any of these are especially useful:
   path), and opens a file only by its number in the list she just showed, never a path from her page. Programs and
   scripts are shown in their folder, never opened. Anything that makes her search elsewhere, open something you
   didn't click, run a program, or send file names to her brain is a problem.
+- **The computer's controls**: lock, screen off, sleep, dark/light mode, empty the trash, quit an app, hide
+  windows, and read-only answers (free space, online, memory, CPU). Fixed commands only; the one thing from your
+  words that reaches them is an app's name, used only to find an app that's already open, and it's quit normally,
+  never forced. Sleep and emptying the trash are asked first every time. Anything that makes her run another
+  command, force-quit, or skip those questions is a problem.
 - **Updates**: she only installs a version published on this repository's Releases page, and only after you say
   yes. On a Mac the download must match the SHA-512 listed in the release's `latest-mac.yml`. Anything that makes her
   install something else, or update without asking, is a problem.
