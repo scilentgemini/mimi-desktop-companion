@@ -142,6 +142,9 @@ function createWindow() {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
+    // Windows: a tool window, which Windows leaves out of Alt+Tab and Task View (skipTaskbar only removes the taskbar
+    // button, so her invisible full-screen window still showed there as an empty tile). macOS: see setHiddenInMissionControl.
+    ...(process.platform === 'win32' ? { type: 'toolbar' } : {}),
     alwaysOnTop: true,
     acceptFirstMouse: true, // macOS: the first click on her pokes her instead of only focusing the app
     show: false,
@@ -153,6 +156,8 @@ function createWindow() {
   // Above normal windows, also over full-screen apps and on every Space / virtual desktop.
   win.setAlwaysOnTop(true, 'floating');
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  // Her window is an invisible sheet over the whole screen: in Mission Control it showed as a big empty "Mimi" tile.
+  if (process.platform === 'darwin') win.setHiddenInMissionControl(true);
   // The window covers the whole screen, so by default every click must fall through to the apps below.
   // `forward` still sends mouse *moves* to the page, so it can tell when the cursor is over her and grab clicks then.
   win.setIgnoreMouseEvents(true, { forward: true });
