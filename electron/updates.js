@@ -14,7 +14,7 @@
 import { app, net, shell } from 'electron';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { accessSync, constants, createReadStream, createWriteStream, existsSync, renameSync, rmSync } from 'node:fs';
+import { accessSync, constants, createReadStream, createWriteStream, existsSync, renameSync, rmSync, utimesSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
 const REPO = 'scilentgemini/mimi-desktop-companion';
@@ -22,6 +22,8 @@ const PAGE = `https://github.com/${REPO}/releases`;
 // MIMI_UPDATE_FEED: a different releases list (same shape as GitHub's), only for testing the Mac swap locally.
 const FEED = process.env.MIMI_UPDATE_FEED ?? `https://api.github.com/repos/${REPO}/releases?per_page=10`;
 const mac = process.platform === 'darwin';
+// Launch Services' own tool: the macOS database behind app icons, names and "Open with".
+const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
 
 /** '0.10.1' > '0.9.3'. Anything after a '-' (0.3.0-beta) is ignored: Mimi's versions are plain numbers. */
 export function newer(a, b) {
@@ -122,7 +124,17 @@ async function macInstall(found, onProgress) {
     rmSync(zip, { force: true });
     rmSync(stage, { recursive: true, force: true });
   }
-  // 5. Start the new her (same path, new app). The old copy is removed on that next start (cleanup()).
+  // 5. Tell macOS the app at this path changed, the way Sparkle (the usual Mac updater) does: a fresh modification
+  //    date so Finder notices, and Launch Services re-reads it, so a new icon or name shows without waiting for its
+  //    cache. Nice to have only: the update is already in place, so neither may fail it.
+  try {
+    const now = new Date();
+    utimesSync(bundle, now, now);
+  } catch {
+    // Finder catches up by itself later
+  }
+  await run(LSREGISTER, ['-f', bundle]); // errors come back as { error } and are ignored
+  // 6. Start the new her (same path, new app). The old copy is removed on that next start (cleanup()).
   app.relaunch();
   app.exit(0);
   return { ok: true };
