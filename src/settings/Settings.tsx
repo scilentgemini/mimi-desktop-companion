@@ -351,9 +351,11 @@ function General({ state, set }: Props) {
       <Toggle label="Check for updates" checked={s.updates} onChange={set('updates')} disabled={!state.update.updatable}
         hint={state.update.updatable ? 'She looks for a newer version now and then, and asks before updating.' : 'Only in the installed app.'} />
       <Updates state={state} />
-      <div className="buttons">
-        <button type="button" onClick={() => panel.open('lab')}>Open her lab</button>
-      </div>
+      {state.lab && (
+        <div className="buttons">
+          <button type="button" onClick={() => panel.open('lab')}>Open her lab</button>
+        </div>
+      )}
     </>
   );
 }

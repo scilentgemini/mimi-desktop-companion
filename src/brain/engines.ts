@@ -179,9 +179,10 @@ export class CloudflareEngine implements Engine {
 /** The persona, with its act-tool lines swapped for "*wave*"-style gestures (only her clips; tidy() knows them). */
 function inlineGestures(persona: string): string {
   const how = 'add one at the very end in asterisks: *wave*, *hop*, *nod*, *ear_wiggle*, *look_around* or *think*';
+  const moves = 'to come closer, give your friend some space or go exploring, end with *come_closer*, *give_space* or *explore* instead';
   return persona
     .replace('- no emoji and no *actions* in the text: when a gesture fits, use the act tool instead', `- no emoji; when a gesture fits, ${how}`)
-    .replace(/You have a body\.[^\n]*call the act tool\./, `You have a body. To wave, hop, nod, wiggle your ears, look around or think, ${how}.`);
+    .replace(/You have a body\.[^\n]*call the act tool\./, `You have a body. To wave, hop, nod, wiggle your ears, look around or think, ${how}; ${moves}.`);
 }
 type CloudflareResult = { response?: unknown; choices?: { message?: { content?: unknown } }[] } | null;
 /** Workers AI answers in its own shape (`response`) and, for some models, OpenAI's too (`choices`): take either. */

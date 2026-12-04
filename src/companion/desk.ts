@@ -20,6 +20,8 @@ export type Desk = {
   /** She was carried or thrown past her screen's edge to this desktop point: main moves her to the screen there. */
   cross(x: number, y: number): void;
   screenNow(): Promise<Rect & { screens: Rect[] }>;
+  /** Her listeners are set up: main sends settings, quiet, hidden, power (and the welcome on first launch). */
+  ready(): void;
   /** Find your files (electron/files.js). Names and folders come back; the paths stay in main. */
   findFiles(q: FileQuery): Promise<{ files?: FoundFile[]; total?: number; off?: boolean; error?: string }>;
   /** Open (or show in its folder) the n-th file of the latest list. Programs are always only shown. */
@@ -102,7 +104,7 @@ const stub: Desk = {
   findFiles: async () => ({ error: 'no computer to search here' }),
   openKnownFolder: async () => ({ ok: false }),
   openFile: async () => ({ ok: false }),
-  screenNow: async () => ({ x: 0, y: 0, width: innerWidth, height: innerHeight, screens: [] }), onCursor: none, onActivity: none, onAway: none, onBack: none,
+  screenNow: async () => ({ x: 0, y: 0, width: innerWidth, height: innerHeight, screens: [] }), ready: () => {}, onCursor: none, onActivity: none, onAway: none, onBack: none,
   onSummon: none, onCome: none, onBlur: none, onSettings: none, onApp: none, appNow: async () => null,
   setClickable: () => {}, focus: () => {}, release: () => {}, showNow: () => {}, onQuiet: none, onPower: none,
   act: async () => ({ ok: false, error: "i can't do that in a browser" }), allow: () => {},

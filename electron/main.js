@@ -165,13 +165,6 @@ function createWindow() {
   win.setIgnoreMouseEvents(true, { forward: true });
   win.loadURL(DEV_URL ?? 'app://mimi/index.html');
   win.once('ready-to-show', () => win.showInactive()); // appear without stealing focus from what you're doing
-  win.webContents.on('did-finish-load', () => {
-    send('settings', settings); // also after a dev reload, so she keeps your choices
-    send('quiet', quietUntil);
-    send('hidden', !!hiddenUntil);
-    send('power', power);
-    if (!settings.welcomed && !SMOKE) send('welcome'); // first launch: she asks which brain you'd like
-  });
   win.on('blur', () => send('blur'));
   win.on('closed', () => { win = null; });
 }
@@ -220,6 +213,16 @@ function refit() {
   trayMenu();
 }
 // Her page, starting up: where her window is and where all the screens are.
+// Her page says when its listeners are ready (also after a dev reload), and gets everything it needs to start. Not on
+// did-finish-load: React sets up the listeners a moment later, and anything sent before that was lost.
+ipcMain.on('mimi:ready', (e) => {
+  if (e.sender !== win?.webContents) return;
+  send('settings', settings);
+  send('quiet', quietUntil);
+  send('hidden', !!hiddenUntil);
+  send('power', power);
+  if (!settings.welcomed && !SMOKE) send('welcome'); // first launch: she asks which brain you'd like
+});
 ipcMain.handle('mimi:screen-now', () => ({ ...bounds(), screens: screen.getAllDisplays().map((x) => x.workArea) }));
 // Her page: she was carried or thrown past the edge of her screen. Desktop point → the screen there, if any.
 ipcMain.on('mimi:cross', (_e, x, y) => {
@@ -870,7 +873,7 @@ function panelState() {
     settings, choices: { ...CHOICES, screen: screenChoices() }, hotkeys: keys(HOTKEYS), listenKeys: keys(LISTEN_KEYS),
     taken: { summon: settings.hotkey !== 'off' && !hotkey, talk: settings.listenHotkey !== 'off' && !listenKey },
     power, cf: { saved: !!k, accountId: k?.accountId ?? '' },
-    packaged: app.isPackaged, version: app.getVersion(), platform: process.platform,
+    packaged: app.isPackaged, version: app.getVersion(), platform: process.platform, lab: LAB_LIVE,
     update: { ...update, updatable: updates.updatable() },
   };
 }
@@ -903,11 +906,13 @@ ipcMain.handle('panel:forget-allowed', (_e, key) => {
 ipcMain.handle('panel:update-check', () => checkUpdates(true));
 ipcMain.on('panel:update-start', () => offerUpdate(true));
 const LAB = 'https://mimi.mauveine.tech';
+// Her website isn't live yet: the links stay hidden until it is (then set this to true).
+const LAB_LIVE = false;
 ipcMain.on('panel:open', (_e, what) => {
   if (what === 'memory') openMemoryFile();
   else if (what === 'log') openActionLog();
   else if (what === 'forget') forgetEverything();
-  else if (what === 'lab') shell.openExternal(LAB);
+  else if (what === 'lab' && LAB_LIVE) shell.openExternal(LAB);
 });
 function openActionLog() {
   if (!existsSync(actionLog())) writeFileSync(actionLog(), '');
@@ -1077,7 +1082,7 @@ function trayMenu() {
     { type: 'separator' },
     ...(update.version && update.state !== 'downloading' ? [{ label: `Update to v${update.version}…`, click: () => offerUpdate(true) }] : []),
     { label: 'Settings…', accelerator: 'CommandOrControl+,', registerAccelerator: false, click: () => openSettings() },
-    { label: 'Open her lab', click: () => shell.openExternal(LAB) },
+    ...(LAB_LIVE ? [{ label: 'Open her lab', click: () => shell.openExternal(LAB) }] : []),
     ...(DEV_URL ? [{ label: 'Inspect (dev)', click: () => win?.webContents.openDevTools({ mode: 'detach' }) }] : []),
     { type: 'separator' },
     { label: 'Goodbye, Mimi', click: () => app.quit() },

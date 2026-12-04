@@ -8,6 +8,8 @@ Security**, scroll down and click **Open Anyway**. She lives in the menu bar (a 
 **Windows** (10 or 11) · *preview: not yet tested on real hardware.* Download `Mimi-Setup-*.exe` and run it. If
 Windows shows "Windows protected your PC", click **More info → Run anyway**. She lives in the system tray.
 Please tell us how it went with the **Windows test report** form under Issues.
+The new computer controls and quick answers (lock, sleep, dark mode, trash, quit an app, free space, memory…) are
+written for Windows too but haven't been tried on it yet: if one doesn't work, that form is the place to say so.
 
 ## What's new
 
@@ -23,6 +25,14 @@ Please tell us how it went with the **Windows test report** form under Issues.
 - **Hard moments.** If you tell her you might hurt yourself, she answers carefully and offers a **find a
   helpline** button, then stays gentle for a while. Insults make her a little hurt instead of being echoed back,
   and she never swears or slips into stiff "I cannot…" replies, whichever brain is answering.
+- **"what can you do?"** She answers from her real list of skills, so it's always up to date.
+- **A new icon:** her pixel-art self.
+- **Who she is:** Mimi now introduces herself as part of the Mauveine Tech family, and knows what Mauveine Tech
+  does, whichever brain is answering.
+- **Fixed: Stay put** (and Quiet / Hide for 1 hour) could be ignored right after she started, so she wandered
+  off until you changed a setting. She also no longer offers to move while staying put, or promises moves she
+  can't make.
+- **"Open her lab"** is hidden until her website is live.
 - New installs start **small** (Settings → Look → Size for bigger). If you already use her, your size stays.
 - **Open folders.** "open downloads", "open my mimi folder": standard folders open right away; for your own, she
   opens the one with that name, or asks which one if you have several.

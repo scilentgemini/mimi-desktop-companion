@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('desk', {
   openKnownFolder: (name) => ipcRenderer.invoke('mimi:open-known-folder', name), // 'downloads', 'documents', …
   openFile: (n, how) => ipcRenderer.invoke('mimi:file-open', n, how), // n-th of that list; how: 'open' | 'show'
   screenNow: () => ipcRenderer.invoke('mimi:screen-now'),
+  ready: () => ipcRenderer.send('mimi:ready'), // listeners set up: send settings and the rest
   cross: (x, y) => ipcRenderer.send('mimi:cross', x, y), // carried or thrown past her screen's edge (desktop point)
   onCursor: listen('cursor'),
   onActivity: listen('activity'),

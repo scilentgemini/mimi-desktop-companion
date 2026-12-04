@@ -1,6 +1,6 @@
 # Mimi Desktop
 
-**Mimi** is a little white robot with a mauve visor, and part of the [Mauveine Tech](https://mauveine.tech) family.
+**Mimi** is part of the [Mauveine Tech](https://mauveine.tech) family: a little companion with a mauve visor.
 This app lets her live on your desktop: she hovers beside your windows, has moods and wants of her own, and you can
 chat with her.
 
@@ -153,6 +153,7 @@ It's charming, but much less clever.
 | "find the invoice i made last week", "where's my logo file?", "find my photos from yesterday" | searches your home folder (names first, then words inside files) and lists up to 5 matches, newest first, with **open** and **show** (in its folder) |
 | "open downloads", "open my documents folder", "open my mimi folder" | opens it. Downloads, Documents, Desktop, Pictures, Videos and your home folder directly (Music and Photos need the word *folder*: "open music" is the app); any other folder by name, or a list to pick from if there are several |
 | "pause", "skip this song", "louder", "mute" | controls your music (Spotify or Music on a Mac) and volume |
+| "what can you do?", "help" | lists what she can do, from her real list of skills |
 | "how much battery do i have?" | tells you |
 | "lock my screen", "turn off the screen", "put my mac to sleep" | does it (sleep is asked first, every time). On a Mac, locking turns the screen off; she tells you if your Mac doesn't ask for the password right away |
 | "dark mode", "light mode", "toggle dark mode" | switches your computer's appearance |

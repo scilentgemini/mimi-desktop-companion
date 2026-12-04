@@ -21,6 +21,8 @@ export type InnerState = {
   app?: string;
   /** For a while after a message about hurting themselves (care.ts): gentle, no jokes or games. */
   gentle?: boolean;
+  /** Stay put is on (or quiet): she can gesture but not move, so she shouldn't offer to. */
+  stayPut?: boolean;
   now: Date;
 };
 

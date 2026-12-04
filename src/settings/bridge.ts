@@ -16,6 +16,7 @@ export type PanelState = {
   power: { low: boolean; why: string };
   cf: { saved: boolean; accountId: string };
   packaged: boolean; // the installed app (not dev)
+  lab: boolean; // her website is live: show "Open her lab"
   version: string;
   platform: string;
   /** Updates (electron/updates.js). updatable: false in dev. */
@@ -45,7 +46,7 @@ const stub: Panel = {
   get: async () => ({
     settings: { ...DEFAULT_SETTINGS, hotkey: 'off', startAtLogin: false, updates: true, screen: 'main' },
     choices: {}, hotkeys: [], listenKeys: [], taken: { summon: false, talk: false },
-    power: { low: false, why: '' }, cf: { saved: false, accountId: '' }, packaged: false, version: 'dev', platform: 'web',
+    power: { low: false, why: '' }, cf: { saved: false, accountId: '' }, packaged: false, lab: false, version: 'dev', platform: 'web',
     update: { state: 'idle', version: null, pct: 0, error: '', updatable: false },
   }),
   set: async () => false, onState: none, onGoto: none, forgetAllowed: async () => false, open: () => {},

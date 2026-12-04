@@ -11,6 +11,8 @@ import { Memory, type Kept } from '../brain/memory';
 import { looksLikeKeeping, mustKeepFirst, quietPart } from '../brain/keeper';
 import { pacedLoop } from '../body/paced';
 import { CRISIS_LINE, GENTLE_MS, HELPLINE_URL, INSULT_STREAK_MS, QUIET_AFTER, QUIET_MS, hurtLine, inCrisis, insultLevel, looksLikeRefusal, maskSwears, safeReply } from '../brain/care';
+import { asksForHelp, helpLine } from '../brain/help';
+import { offIdentity } from '../brain/identity';
 import { askedFor, askEveryTime, askLine, doingLine, permissionKey, quickCommand, resultLine, siteUrl, type Action } from '../brain/actions';
 import { answerClock } from '../brain/moments';
 import { goodMoment, pickTopic } from '../brain/initiative';
@@ -594,6 +596,7 @@ export function Companion() {
       doing: thought.action === 'busy' || thought.action === 'nap' ? undefined : ACTION_WORDS[thought.action],
       youBusy: s.focus > 0.45,
       gentle: Date.now() < s.gentleUntil,
+      stayPut: s.settings.stayPut || quiet(),
       app: appNote(s.app) || undefined,
       now: new Date(),
     };
@@ -669,6 +672,11 @@ export function Companion() {
     // Hard moments first, whatever brain is picked (care.ts): code answers, the same every time.
     if (crisis) return careFor(id, message);
     if (rude) return hurtBy(id, message, rude);
+    // "what can you do?": from her real list of actions (help.ts), never made up by a model.
+    if (asksForHelp(message)) {
+      stageRef.current?.react('wave', true);
+      return answerDirectly(id, message, helpLine());
+    }
     // "find my resume pdf", "where's the logo file?": her file search, matched by code (files.ts fileRequest).
     const folder = folderRequest(message); // "open downloads", "open my mimi folder"
     if (folder) return openFolder(id, message, folder);
@@ -733,7 +741,7 @@ export function Companion() {
       state: innerState(),
       memory: memory.promptNote(),
       kept: keptItems.map((k) => k.said),
-      onText: (soFar: string) => { if (id === talkRef.current) setSaid(looksLikeRefusal(soFar) ? '…' : maskSwears(soFar)); }, // a refusal is replaced at the end
+      onText: (soFar: string) => { if (id === talkRef.current) setSaid(looksLikeRefusal(soFar) || offIdentity(soFar) ? '…' : maskSwears(soFar)); }, // replaced at the end
     };
     let reply: Reply;
     try {
@@ -764,7 +772,8 @@ export function Companion() {
       // becomes her crisis answer with the helpline button.
       const safe = reply.text && reply.text !== '…' ? safeReply(reply.text) : null;
       if (safe?.crisis) { mimi.setBusy('reply', false); return careFor(id, message, true); }
-      const text = (safe ? safe.text : confirmation) || (reply.acts.length ? '' : '…');
+      const own = safe ? offIdentity(safe.text) ?? safe.text : null; // never "a stone robot" or "a mascot" (identity.ts)
+      const text = (own ?? confirmation) || (reply.acts.length ? '' : '…');
       if (!text) { // she only moved; nothing to say in the bubble
         setSaid('');
         return;
@@ -1001,7 +1010,7 @@ export function Companion() {
     if (talker?.opener) {
       try {
         const r = await talker.opener({ topic: topic.topic, state: innerState(), memory: memory.promptNote(), history: history.current });
-        if (r.text && r.text !== '…') { const safe = safeReply(r.text); if (!safe.crisis && !/^hmm, that's not/.test(safe.text)) line = safe.text; }
+        if (r.text && r.text !== '…') { const safe = safeReply(r.text); if (!safe.crisis && !/^hmm, that's not/.test(safe.text)) line = offIdentity(safe.text) ?? safe.text; }
       } catch {
         // her model can't be reached: her fixed line is fine
       }
@@ -1299,6 +1308,10 @@ export function Companion() {
         if (l.chatOpen && !l.draft.trim() && !l.replying) act.current.closeChat(false);
       }),
     ];
+    // Now that she's listening, main sends your settings, quiet/hidden, power and the first-launch welcome. Sent
+    // on page load instead, they could arrive before React ran this effect: she then ran on the defaults (Stay
+    // put off) until you next changed a setting.
+    desk.ready();
     memoryReady.current = desk.memoryLoad().then(
       (saved) => {
         const st = memoryState.current;
