@@ -58,7 +58,7 @@ const CHOICES = {
 // On/off settings the Settings window may switch (anything else it sends is refused).
 const TOGGLES = ['stayPut', 'edges', 'speak', 'listen', 'noticeApps', 'showThoughts', 'startAtLogin', 'updates'];
 const DEFAULTS = {
-  style: '3d',
+  style: 'pixel',
   brain: 'local', localModel: 'bonsai-2:4b',
   size: 'medium', speed: 'normal', personality: 'balanced', replies: 'normal',
   stayPut: false, showThoughts: false, hotkey: HOTKEYS[0], startAtLogin: false,
@@ -69,6 +69,8 @@ const DEFAULTS = {
   listen: false, // listen for "mimi" all the time (microphone stays on); tap-to-talk works without it
   listenHotkey: LISTEN_KEYS[0], // tap once, say one sentence
   hearing: 'local', // who turns your spoken sentence into text: 'local' (Whisper here), 'cloudflare', 'basic' (Vosk only)
+  screen: 'main', // the screen she lives on: 'main' or a display id (you pick it, or drag her there); see herDisplay()
+  screenName: '', // that screen's name, to find it again if its id changes after unplugging it
   updates: true, // look for a newer version of her now and then (she always asks before updating; electron/updates.js)
   welcomed: false, // she has asked which brain you want (first launch); see the welcome in src/companion/Welcome.tsx
 };
@@ -84,7 +86,7 @@ function loadSettings() {
   }
 }
 
-function setSetting(key, value) {
+function setSetting(key, value, why = 'choice') {
   settings[key] = value;
   try {
     writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
@@ -95,6 +97,7 @@ function setSetting(key, value) {
   if (key === 'startAtLogin') app.setLoginItemSettings({ openAtLogin: value });
   if (key === 'brain' && value === 'local') warmUp();
   if (key === 'updates' && value) checkUpdates();
+  if (key === 'screen') place(why);
   if (key === 'noticeApps') {
     winRestarts = 0; // switching it on again is a fresh start
     if (value) watchApps(); else stopWatchingApps();
@@ -126,7 +129,7 @@ function keyLabel(k) {
 }
 
 function createWindow() {
-  const area = screen.getPrimaryDisplay().workArea; // the screen minus the menu bar / Dock / taskbar
+  const area = herDisplay().workArea; // her screen minus the menu bar / Dock / taskbar
   win = new BrowserWindow({
     ...area,
     transparent: true,
@@ -156,7 +159,6 @@ function createWindow() {
   win.loadURL(DEV_URL ?? 'app://mimi/index.html');
   win.once('ready-to-show', () => win.showInactive()); // appear without stealing focus from what you're doing
   win.webContents.on('did-finish-load', () => {
-    send('screen', bounds());
     send('settings', settings); // also after a dev reload, so she keeps your choices
     send('quiet', quietUntil);
     send('hidden', !!hiddenUntil);
@@ -170,11 +172,61 @@ function createWindow() {
 const send = (channel, data) => win?.webContents.send(`mimi:${channel}`, data);
 const bounds = () => win?.getBounds() ?? screen.getPrimaryDisplay().workArea;
 
-// Screen size changed (monitor plugged in, Dock resized): cover the new work area.
-function refit() {
+// --- Screens --------------------------------------------------------------------------------------------------
+// Her window covers one screen at a time (a window can't span screens on a Mac with "Displays have separate
+// Spaces", the default, and screens with different pixel densities would blur it). She stays on her screen until
+// you drag her to another one or pick one (Settings → Movement, tray), and "Call her over" / the summon shortcut
+// bring her to the screen your cursor is on. Moving her = moving the window; the page keeps her where she was on
+// the desktop, so a drag carries on smoothly across the border.
+
+/** The screen she lives on: the one you picked or dragged her to, else the main screen. */
+function herDisplay() {
+  const all = screen.getAllDisplays();
+  if (settings.screen === 'main') return screen.getPrimaryDisplay();
+  return all.find((d) => String(d.id) === settings.screen)
+    ?? all.find((d) => settings.screenName && displayName(d) === settings.screenName) // same screen, new id
+    ?? screen.getPrimaryDisplay(); // unplugged: back to the main screen
+}
+const isMain = (d) => d.id === screen.getPrimaryDisplay().id;
+const displayName = (d) => (d.internal ? 'Built-in screen' : d.label || `Screen ${d.id}`);
+/** Settings and the tray: one choice per screen, main screen first. */
+function screenChoices() {
+  return [...screen.getAllDisplays()].sort((a, b) => isMain(b) - isMain(a))
+    .map((d) => [isMain(d) ? 'main' : String(d.id), displayName(d) + (isMain(d) ? ' (main)' : '')]);
+}
+/** Move her to display `d`. why: 'drag' (carried or thrown across), 'call' (to your cursor), 'choice'. */
+function goToScreen(d, why) {
+  settings.screenName = displayName(d);
+  setSetting('screen', isMain(d) ? 'main' : String(d.id), why); // saved, so she starts there next time
+}
+/** Cover her screen and tell her page (with where the window was, so she stays put on the desktop). */
+function place(why) {
   if (!win) return;
-  win.setBounds(screen.getPrimaryDisplay().workArea);
-  send('screen', bounds());
+  const was = win.getBounds(), d = herDisplay(), area = d.workArea;
+  win.setBounds(area);
+  send('screen', { ...area, was, why, screens: screen.getAllDisplays().map((x) => x.workArea) });
+}
+// Screens plugged in or out, resolution or Dock changed: cover her screen again (it may be the main one now).
+function refit() {
+  place('refit');
+  panelRefresh();
+  trayMenu();
+}
+// Her page, starting up: where her window is and where all the screens are.
+ipcMain.handle('mimi:screen-now', () => ({ ...bounds(), screens: screen.getAllDisplays().map((x) => x.workArea) }));
+// Her page: she was carried or thrown past the edge of her screen. Desktop point → the screen there, if any.
+ipcMain.on('mimi:cross', (_e, x, y) => {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  const p = { x: Math.round(x), y: Math.round(y) };
+  const d = screen.getDisplayNearestPoint(p);
+  const b = d.bounds;
+  if (p.x < b.x || p.x >= b.x + b.width || p.y < b.y || p.y >= b.y + b.height) return; // between screens
+  if (d.id !== herDisplay().id) goToScreen(d, 'drag');
+});
+/** "Call her over" / summon: first to the screen your cursor is on. */
+function toCursorScreen() {
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  if (d.id !== herDisplay().id) goToScreen(d, 'call');
 }
 
 // --- Senses -------------------------------------------------------------------------------------------------
@@ -773,7 +825,7 @@ function panelState() {
   const k = cfRead();
   const keys = (list) => list.map((value) => ({ value, label: keyLabel(value) }));
   return {
-    settings, choices: CHOICES, hotkeys: keys(HOTKEYS), listenKeys: keys(LISTEN_KEYS),
+    settings, choices: { ...CHOICES, screen: screenChoices() }, hotkeys: keys(HOTKEYS), listenKeys: keys(LISTEN_KEYS),
     taken: { summon: settings.hotkey !== 'off' && !hotkey, talk: settings.listenHotkey !== 'off' && !listenKey },
     power, cf: { saved: !!k, accountId: k?.accountId ?? '' },
     packaged: app.isPackaged, version: app.getVersion(), platform: process.platform,
@@ -788,10 +840,16 @@ ipcMain.handle('panel:set', (_e, key, value) => {
   const allowed = (key in CHOICES && CHOICES[key].some(([v]) => v === value))
     || (TOGGLES.includes(key) && typeof value === 'boolean')
     || (key === 'hotkey' && (HOTKEYS.includes(value) || value === 'off'))
-    || (key === 'listenHotkey' && (LISTEN_KEYS.includes(value) || value === 'off'));
+    || (key === 'listenHotkey' && (LISTEN_KEYS.includes(value) || value === 'off'))
+    || (key === 'screen' && screenChoices().some(([v]) => v === value));
   if (!allowed) return false;
   if ((key === 'brain' || key === 'hearing') && value === 'cloudflare' && !cfRead()) return false; // add a key first
   if (key === 'startAtLogin' && !app.isPackaged) return false; // in dev it would register the bare Electron binary
+  if (key === 'screen') {
+    const d = screen.getAllDisplays().find((x) => (value === 'main' ? isMain(x) : String(x.id) === value));
+    if (d) goToScreen(d, 'choice');
+    return true;
+  }
   setSetting(key, value);
   return true;
 });
@@ -896,6 +954,7 @@ ipcMain.handle('mimi:dev', (_e, cmd) => {
   if (cmd === 'show') setHidden(false);
   if (cmd === 'settings' || cmd === 'cf-key') openSettings(cmd === 'cf-key' ? 'brain' : '');
   if (cmd === 'welcome') send('welcome'); // see the first-launch welcome again (doesn't reset your choice)
+  if (cmd === 'come') callOver(); // "Call her over" (to the screen your cursor is on)
   if (cmd === 'update') send('update', { version: '9.9.9' }); // see her update offer ("update" then fails: nothing found)
   return { quietUntil, hiddenUntil, visible: !!win?.isVisible(), menu: lastMenu?.items.slice(0, 4).map((i) => i.label) };
 });
@@ -903,10 +962,12 @@ ipcMain.handle('mimi:dev', (_e, cmd) => {
 /** Summon shortcut / "Talk to Mimi": wanting to talk ends a hide. */
 function summon() {
   if (hiddenUntil) setHidden(false);
+  toCursorScreen();
   send('summon');
 }
 function callOver() {
   if (hiddenUntil) setHidden(false);
+  toCursorScreen();
   send('come');
 }
 
@@ -966,6 +1027,11 @@ function trayMenu() {
     { type: 'separator' },
     { label: 'Stay put', type: 'checkbox', checked: settings.stayPut, click: (i) => setSetting('stayPut', i.checked) },
     { label: 'Pixel style', type: 'checkbox', checked: settings.style === 'pixel', click: (i) => setSetting('style', i.checked ? 'pixel' : '3d') },
+    ...(screen.getAllDisplays().length > 1 ? [{
+      label: 'Move her to', submenu: screen.getAllDisplays().map((d) => ({
+        label: displayName(d) + (isMain(d) ? ' (main)' : ''), type: 'radio', checked: d.id === herDisplay().id, click: () => goToScreen(d, 'choice'),
+      })),
+    }] : []),
     { type: 'separator' },
     ...(update.version && update.state !== 'downloading' ? [{ label: `Update to v${update.version}…`, click: () => offerUpdate(true) }] : []),
     { label: 'Settings…', accelerator: 'CommandOrControl+,', registerAccelerator: false, click: () => openSettings() },

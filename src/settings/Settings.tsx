@@ -145,6 +145,11 @@ function Movement({ state, set }: Props) {
       <Row label="Speed" hint="How fast she flies, on her own and when you call her.">
         <Segmented options={optionsOf(state, 'speed')} value={s.speed} onChange={set('speed')} />
       </Row>
+      {(state.choices.screen?.length ?? 0) > 1 && (
+        <Row label="Screen" hint="Where she lives. You can also drag her to another screen; she stays where you leave her.">
+          <Segmented options={optionsOf(state, 'screen')} value={s.screen} onChange={set('screen')} />
+        </Row>
+      )}
       <Toggle label="Stay put" checked={s.stayPut} onChange={set('stayPut')}
         hint={'She stays where you put her (she still bobs, reacts and talks). "Call her over" in the menu still brings her.'} />
       <Toggle label="Keep near the edges" checked={s.edges} onChange={set('edges')} disabled={s.stayPut}

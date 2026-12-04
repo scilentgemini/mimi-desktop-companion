@@ -11,4 +11,6 @@ Please tell us how it went with the **Windows test report** form under Issues.
 
 ## What's new
 
-- 
+- New installs start in pixel style (untick *Pixel style* in the menu for 3D). If you already use her, your choice stays.
+- More than one screen: drag or throw her onto another screen, or pick one in Settings → Movement. "Call her over" finds you on any screen.
+- Play with her: pet her head with your cursor, or play tag (ask her, or say yes when she asks you).

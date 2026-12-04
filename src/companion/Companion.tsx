@@ -15,11 +15,12 @@ import { answerClock } from '../brain/moments';
 import { goodMoment, pickTopic } from '../brain/initiative';
 import { answerWhatImDoing, appNote, asksWhatImDoing, isQuietApp, kindOf, type CurrentApp } from '../brain/apps';
 import type { Turn } from '../brain/engine';
-import { desk } from './desk';
+import { desk, type Rect } from './desk';
 import { Flight } from './flight';
 import { Welcome } from './Welcome';
 import { UpdateOffer } from './UpdateOffer';
 import { Life, type Thought } from './life';
+import { Petting, Tag, asksToPlay, invited, wantsToPlay, type PetEvent, type TagStep } from './play';
 import { DEFAULT_SETTINGS, IMPULSE, REPLY_TEMP, SIZE_PX, SPEED, type Settings } from './settings';
 import { useReplyBrain } from './useReplyBrain';
 import { Ears, type EarState } from './ears';
@@ -108,6 +109,32 @@ function kickDust(x: number, y: number, art: number) {
   }
 }
 
+// A small heart, the way her art is drawn: 7×6 art pixels in pixel style, a smooth mauve one in 3D.
+const HEART = ['.XX.XX.', 'XXXXXXX', 'XXXXXXX', '.XXXXX.', '..XXX..', '...X...'];
+
+/** Hearts floating up from her head while you pet her. Plain DOM in the same layer as her dust. */
+function floatHearts(x: number, y: number, art: number, n = 1) {
+  const layer = document.getElementById('dust');
+  if (!layer || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (let i = 0; i < n; i++) {
+    const h = document.createElement('b');
+    const dx = (Math.random() - 0.5) * 50, rise = 50 + Math.random() * 30;
+    if (art) { // pixel style: one art pixel, drawn out to a heart with box-shadows, moving in steps like her dust
+      const snap = (v: number) => Math.round(v / art) * art;
+      h.className = 'heart pixel';
+      h.style.cssText = `left:${snap(x + dx - 3 * art)}px;top:${snap(y)}px;width:${art}px;height:${art}px;--rise:${-snap(rise)}px;` +
+        `box-shadow:${HEART.flatMap((row, r) => [...row].map((c, col) => (c === 'X' ? `${col * art}px ${r * art}px` : ''))).filter(Boolean).join(',')};`;
+    } else {
+      h.className = 'heart';
+      h.textContent = '♥';
+      h.style.cssText = `left:${x + dx}px;top:${y}px;--rise:${-rise}px;font-size:${14 + Math.random() * 8}px`;
+    }
+    h.style.animationDelay = `${i * 120}ms`;
+    h.addEventListener('animationend', () => h.remove());
+    layer.appendChild(h);
+  }
+}
+
 export function Companion() {
   const mimi = useMimi();
   const brain = useReplyBrain();
@@ -116,11 +143,16 @@ export function Companion() {
   const bubbleRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const flight = useMemo(() => new Flight(...startPos()), []);
+  flight.through = (x, y) => act.current.onOtherScreen(x, y);
   const life = useMemo(() => new Life(), []);
+  // Playing with her (play.ts): petting her head, and games of tag.
+  const petting = useMemo(() => new Petting(), []);
+  const tag = useMemo(() => new Tag(), []);
   // Dev only: poke at her from the DevTools console (`__mimi.life.thought()`, `__mimi.life.wants.drives`).
   if (import.meta.env.DEV) {
     (window as unknown as { __mimi: object }).__mimi = {
-      life, flight, stage: () => stageRef.current, s: () => s,
+      life, flight, stage: () => stageRef.current, s: () => s, petting, tag, play: () => act.current.startGame(), // dev: start a game of tag
+      invite: () => act.current.invite(), // dev: she asks you to play
       memory: () => memory, talk: () => act.current.startTalking(), // dev: inspect her memory, make her speak first
       ears: () => ears, // dev: ears.hearRecording(samples) tests listening without a microphone
       whisper: (audio: Float32Array) => transcribe(audio), // dev: compare Whisper with Vosk on recordings
@@ -156,6 +188,10 @@ export function Companion() {
     lowPower: false, // the computer is on battery / in Low Power Mode / hot: LOW_FPS and 1x drawing
     wakeLoop: () => {}, // set by the frame loop: start the next frame now (pacedLoop.wake)
     forceFps: -1, // dev measuring only (__mimi.s().forceFps = 24): pin her rate; -1 = pick it as usual
+    area: null as Rect | null, // her window on the desktop (it covers her screen); null until main says
+    screens: [] as Rect[], // every screen's work area, desktop coordinates
+    crossing: 0, // when she asked main to move her to the screen she was carried or thrown onto
+    petNoticeAt: 0, // petting tells her mind about it every few seconds, not on every stroke
   }).current;
   const [thoughts, setThoughts] = useState<Thought | null>(null); // "Show her thoughts" (tray), null = hidden
   const showThoughts = useRef(false);
@@ -264,6 +300,11 @@ export function Companion() {
   const [confirming, setConfirming] = useState<Pending | null>(null);
   const pending = useRef<Pending | null>(null);
   const ask = (p: Pending | null) => { pending.current = p; setConfirming(p); };
+  // She asked "wanna play tag?" and is waiting for your answer. In a ref too, for sendText().
+  const [inviting, setInviting] = useState(false);
+  const inviteRef = useRef(false);
+  const inviteTimer = useRef(0);
+  const setInvite = (on: boolean) => { inviteRef.current = on; setInviting(on); clearTimeout(inviteTimer.current); };
   // Her engines (src/brain/engines.ts): a local model through Ollama, a bigger one on Cloudflare with your own key,
   // and her own tiny chat-brain as the fallback when either can't be reached.
   const engines = useMemo(() => {
@@ -332,7 +373,7 @@ export function Companion() {
   const fadeLater = (text: string) => {
     clearTimeout(sayTimer.current);
     sayTimer.current = window.setTimeout(() => {
-      if (latest.current.chatOpen || pending.current) return; // you opened the chat, or she's asking yes/no
+      if (latest.current.chatOpen || pending.current || inviteRef.current) return; // you opened the chat, or she's asking yes/no
       setSaid('');
       setYouSaid('');
       herLine.current = '';
@@ -470,6 +511,14 @@ export function Companion() {
       if (/^(no|nope|nah|dont|don't|cancel|never ?mind)\b/i.test(message)) { talkRef.current--; return confirm(false, message); }
       ask(null); // you moved on: the question is dropped
     }
+    // Answering "wanna play tag?" by typing (or saying) it.
+    if (inviteRef.current) {
+      setInvite(false);
+      if (/^(yes|yeah|yep|sure|ok|okay|lets go|let's go|why not|please)\b/i.test(message)) return playYes(id, message);
+      if (/^(no|nope|nah|not now|later|maybe later|im busy|i'm busy)\b/i.test(message)) return answerDirectly(id, message, 'okay, maybe later!');
+    }
+    // "let's play!" / "wanna play tag?": before the fixed commands, which would read a lone "play" as music.
+    if (asksToPlay(message)) return playYes(id, message);
     // Fixed commands ("pause", "skip this song", "louder", battery): code, instant, no model needed.
     const quick = quickCommand(message);
     if (quick) return doAction(id, message, quick);
@@ -599,6 +648,140 @@ export function Companion() {
     }
   };
 
+  // --- Play (play.ts) -----------------------------------------------------------------------------------------
+  /** Start a game of tag; she's it first. Asked for, so it also works while she's staying put or quiet. */
+  const startGame = () => {
+    petting.stop();
+    setInvite(false);
+    tag.start('mimi', Date.now());
+    stageRef.current?.react('hop', true);
+    s.wakeLoop();
+  };
+  /** Yes to a game (you asked, or you said yes to her): she says so, the chat closes, the chase begins. */
+  const playYes = async (id: number, message: string | null) => {
+    stageRef.current?.express('happy', 1500);
+    await answerDirectly(id, message, pick(["yay! i'm it. run!", "okay! i'm it first. ready? go!", "tag! i'll count to one… run!"]));
+    if (id !== talkRef.current) return; // you said something else meanwhile
+    if (latest.current.chatOpen) closeChat();
+    startGame();
+  };
+  /** Your answer to her invitation, from its buttons. */
+  const answerInvite = (yes: boolean) => {
+    setInvite(false);
+    const id = ++talkRef.current;
+    setReplying(true);
+    if (yes) playYes(id, null);
+    else answerDirectly(id, null, 'okay, maybe later!');
+  };
+  /** She asks you to play (her company drive is high, you're around but not busy; see wantsToPlay). */
+  const invite = () => {
+    invited(Date.now());
+    s.lastTalkAt = Date.now();
+    stageRef.current?.react('ear_wiggle', true);
+    say("hey… wanna play tag?", { ms: 30_000 });
+    setInvite(true);
+    inviteTimer.current = window.setTimeout(() => setInvite(false), 30_000); // no answer: she lets it go
+  };
+  /** The game ends. `line`: what she says about it (nothing when you're busy: she just stops). */
+  const endGame = (line = '') => {
+    if (!tag.playing && !line) return;
+    tag.stop();
+    mimi.notice({ type: 'played' }); // her mind: happy, a bit tired, a hop
+    life.feel('played');
+    s.lastTalkAt = Date.now();
+    if (flight.mode === 'fly') flight.goTo(flight.x, flight.y); // stop right there
+    if (line) say(line, { force: true });
+  };
+  /** Something happened in the game (each frame's step from play.ts). */
+  const onTag = (step: TagStep) => {
+    if (step.go) flight.goTo(step.go.x, step.go.y, step.go.speed * s.speed);
+    const st = stageRef.current;
+    if (step.event === 'caught_you') {
+      st?.react('hop', true);
+      st?.express('happy', 1500);
+      if (tag.playing) say(pick(["got you! you're it!", "tag! you're it now!", "hehe, got you! your turn!"]), { force: true });
+      else endGame('got you! good game!');
+    }
+    if (step.event === 'gave_up') endGame("you're too fast for me! good game!");
+    if (step.event === 'got_away') endGame('too slow! i win. good game!');
+  };
+  /** You clicked her: while you're it, that's a tag, not "open the chat". */
+  const tagHer = () => {
+    if (!tag.tagged(Date.now())) return false;
+    const st = stageRef.current;
+    st?.express('wide', 700);
+    st?.react('ear_wiggle', true);
+    if (tag.playing) say(pick(["eek! okay, i'm it!", "aw, you got me! my turn!"]), { force: true });
+    else endGame('you got me! good game!');
+    return true;
+  };
+  /** Is this point over her head? Measured on her canvas: her head (ears included) is about half its width, from a
+   *  third of its height above her centre down to just below it. */
+  const onHead = (x: number, y: number) =>
+    Math.abs(x - flight.x) < s.size * 0.27 && y > flight.y - s.size * 0.36 && y < flight.y + s.size * 0.02;
+  /** The cursor moved: is it petting her? Only while she's floating free (not held, thrown or in a game). */
+  const pet = (x: number, y: number) => {
+    const free = !s.press && !tag.playing && (flight.mode === 'hover' || flight.mode === 'fly');
+    onPet(petting.feed(x, free && onHead(x, y), Date.now()));
+  };
+  const onPet = (e: PetEvent | null) => {
+    const st = stageRef.current;
+    if (!e || !st) return;
+    const now = Date.now();
+    if (e === 'end') return;
+    if (e === 'start' || now - s.petNoticeAt > 3000) { // her mind hears about it every few seconds, not every stroke
+      s.petNoticeAt = now;
+      mimi.notice({ type: 'petted' }); // happy eyes and an ear wiggle (a calmer one when she's grumpy)
+      life.feel('petted');
+      if (flight.mode === 'fly' && Date.now() >= s.orderedUntil) flight.goTo(flight.x, flight.y); // she stops to enjoy it
+    } else {
+      st.express('happy', 1200); // keep the happy eyes going while you pet
+      if (Math.random() < 0.2) st.react('ear_wiggle');
+    }
+    if (e === 'start' || Math.random() < 0.5) floatHearts(flight.x, flight.y - s.size * 0.4, st.pixelSize(), e === 'start' ? 2 : 1);
+  };
+
+  // --- Screens ---------------------------------------------------------------------------------------------------
+  /** Is this window point on one of your other screens? */
+  const onOtherScreen = (x: number, y: number) => {
+    const a = s.area;
+    if (!a || (x >= 0 && y >= 0 && x < a.width && y < a.height)) return false;
+    const gx = x + a.x, gy = y + a.y; // the same point on the desktop
+    return s.screens.some((r) => gx >= r.x && gy >= r.y && gx < r.x + r.width && gy < r.y + r.height);
+  };
+  /**
+   * Her window now covers another screen (main: electron/main.js place()). Window coordinates are relative to it, so
+   * everything she knows about places shifts by the difference: she stays on the same spot of the desktop, and a drag
+   * or throw carries on across the border. Called over or sent by your choice: she flies in from the side she came from.
+   */
+  const screenMoved = (sc: Rect & { was?: Rect; why?: string; screens?: Rect[] }) => {
+    const was = s.area;
+    s.area = { x: sc.x, y: sc.y, width: sc.width, height: sc.height };
+    if (sc.screens) s.screens = sc.screens;
+    s.crossing = 0;
+    flight.setBounds(sc.width, sc.height, s.pad);
+    if (!was || (was.x === sc.x && was.y === sc.y && sc.why !== 'refit')) return;
+    const dx = was.x - sc.x, dy = was.y - sc.y;
+    flight.shift(dx, dy);
+    window.setTimeout(() => stageRef.current?.resize(true), 100); // the new screen may have another pixel density (pixel art snaps to it)
+    s.cursor = { x: s.cursor.x + dx, y: s.cursor.y + dy };
+    if (s.press) { s.press.x += dx; s.press.y += dy; }
+    const half = s.size / 2;
+    const near = (v: number, max: number) => Math.max(-half, Math.min(max + half, v)); // just past the edge, out of sight
+    if (sc.why === 'call' || sc.why === 'choice') {
+      endGame();
+      petting.stop();
+      flight.place(near(flight.x, sc.width), near(flight.y, sc.height)); // she pops in from that side…
+      if (sc.why === 'choice') { // …and settles somewhere comfortable (a call: summon/come pick the spot)
+        obey(6_000);
+        flight.goTo(sc.width * (flight.x < sc.width / 2 ? 0.3 : 0.7), sc.height * 0.6, 700 * s.speed);
+        stageRef.current?.react('wave', true);
+      }
+    } else if (sc.why === 'refit' && (flight.x < 0 || flight.y < 0 || flight.x > sc.width || flight.y > sc.height)) {
+      flight.place(sc.width / 2, sc.height * 0.6); // her screen went away: she's on the main one now
+    }
+  };
+
   // --- Orders ------------------------------------------------------------------------------------------------
   /** A spot beside the cursor (on the roomier side), never on top of what you're pointing at. */
   const besideCursor = () => {
@@ -609,11 +792,13 @@ export function Companion() {
   };
   const obey = (ms: number) => { s.orderedUntil = Date.now() + ms; }; // her own plans wait while she does as asked
   const summon = () => { // hotkey: come here and listen
+    endGame();
     obey(20_000);
     flight.goTo(...besideCursor(), 900 * s.speed);
     openChat();
   };
   const come = () => { // tray: "call her over"
+    endGame();
     obey(10_000);
     flight.goTo(...besideCursor(), 700 * s.speed);
     stageRef.current?.react('wave', true);
@@ -636,6 +821,7 @@ export function Companion() {
     const late = now - Math.min(...due.map((r) => r.due)) > 5 * 60_000;
     const what = due.map((r) => r.what).join(', and ');
     desk.showNow(); // if you hid her for an hour, a reminder you set still comes through
+    endGame();
     if (!s.settings.stayPut && !quiet()) {
       obey(8_000);
       flight.goTo(...besideCursor(), 700 * s.speed);
@@ -684,6 +870,7 @@ export function Companion() {
       s.clickable = want;
       desk.setClickable(want);
     }
+    pet(x, y);
     if (onHer && !s.over) {
       mimi.notice({ type: 'near' });
       life.feel('near');
@@ -731,8 +918,8 @@ export function Companion() {
     ears.setWake(want).catch(earsFailed);
   };
 
-  const act = useRef({ summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing });
-  act.current = { summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing };
+  const act = useRef({ screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing });
+  act.current = { screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing };
   const latest = useRef({ chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice });
   latest.current = { chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice };
 
@@ -764,6 +951,8 @@ export function Companion() {
       stageRef.current?.express(null);
       mimi.notice({ type: 'dragged' });
       life.feel('dragged');
+    } else if (tagHer()) {
+      // a tag in your game, not a poke
     } else {
       mimi.notice({ type: 'poked' });
       life.feel('poked');
@@ -782,7 +971,7 @@ export function Companion() {
       if (s.forceFps >= 0) return s.forceFps;
       const FPS_NOW = s.lowPower ? LOW_FPS : FPS;
       if (s.locked) return FPS_NOW.locked;
-      if (flight.mode !== 'hover' || s.press || l.replying || stageRef.current?.isBusy()) return FPS_NOW.moving;
+      if (flight.mode !== 'hover' || s.press || l.replying || tag.playing || petting.active || stageRef.current?.isBusy()) return FPS_NOW.moving;
       if (l.mood?.asleep) return FPS_NOW.asleep;
       if (now - s.cursorAt < 600) return FPS_NOW.watching;
       if (l.chatOpen) return FPS_NOW.chatting;
@@ -822,6 +1011,18 @@ export function Companion() {
         b.dataset.side = left ? 'left' : 'right';
         b.style.transform = `translate3d(${Math.max(8, Math.min(innerWidth - b.offsetWidth - 8, bx))}px, ${Math.max(8, Math.min(innerHeight - b.offsetHeight - 8, by))}px, 0)`;
       }
+      if (tag.playing) act.current.onTag(tag.step({ now: Date.now(), cursor: s.cursor, at: { x: f.x, y: f.y }, size: SIZE, screen: { w: innerWidth, h: innerHeight, pad: s.pad } }));
+      act.current.onPet(petting.tick(Date.now()));
+      // Carried or thrown onto another screen: ask main to move her window there. Refused (between two screens
+      // that don't touch) or no answer: she comes back onto her own screen.
+      if ((f.mode === 'held' || f.mode === 'thrown') && !s.crossing && act.current.onOtherScreen(f.x, f.y)) {
+        s.crossing = now;
+        desk.cross(f.x + s.area!.x, f.y + s.area!.y);
+      }
+      if (s.crossing && now - s.crossing > 700) {
+        s.crossing = 0;
+        if (f.mode !== 'held' && (f.x < 0 || f.y < 0 || f.x > innerWidth || f.y > innerHeight)) flight.goTo(f.x, f.y, 600);
+      }
       const st = stageRef.current;
       if (st) {
         st.setPose({ lean: f.lean, tip: f.tip, spin: f.spin, bob: bobbed, bobVel: f.bobVel, air: f.air, vx: f.vx, vy: f.vy, moving: f.mode !== 'hover' });
@@ -853,7 +1054,7 @@ export function Companion() {
       loop.stop();
       window.removeEventListener('resize', resized);
     };
-  }, [flight, s]);
+  }, [flight, s, tag, petting]);
 
   // --- Senses from the OS ------------------------------------------------------------------------------------
   useEffect(() => {
@@ -865,12 +1066,13 @@ export function Companion() {
     window.addEventListener('pointermove', pointer, { passive: true });
     const esc = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (latest.current.chatOpen) act.current.closeChat();
+      if (tag.playing) act.current.endGame('okay, game over!');
+      else if (latest.current.chatOpen) act.current.closeChat();
       else { setSaid(''); setYouSaid(''); herLine.current = ''; } // dismiss a reminder or something she said
     };
     window.addEventListener('keydown', esc);
     const offs = [
-      desk.onScreen(() => flight.setBounds(innerWidth, innerHeight, s.pad)),
+      desk.onScreen((sc) => act.current.screenMoved(sc)),
       desk.onCursor((p) => {
         s.cursor = p;
         s.cursorAt = performance.now();
@@ -915,6 +1117,7 @@ export function Companion() {
         const starting = untilMs > Date.now() && !(Date.now() < s.quietUntil);
         s.quietUntil = untilMs;
         if (starting) { // she stops where she is, with a little nod: "okay, i'll be quiet"
+          act.current.endGame();
           if (flight.mode === 'fly' && Date.now() >= s.orderedUntil) flight.goTo(flight.x, flight.y);
           stageRef.current?.react('nod', true);
         }
@@ -953,13 +1156,14 @@ export function Companion() {
       },
       () => { memoryState.current.loaded = true; }, // unreadable: start fresh, and saving is safe again
     );
+    desk.screenNow().then((sc) => { if (!s.area) act.current.screenMoved(sc); });
     desk.appNow().then((a) => { if (a && !s.app) s.app = { name: a.name, kind: kindOf(a.name, a.id), since: Date.now() }; });
     return () => {
       window.removeEventListener('pointermove', pointer);
       window.removeEventListener('keydown', esc);
       offs.forEach((off) => off());
     };
-  }, [flight, s, memory, showOffer]);
+  }, [flight, s, memory, showOffer, tag]);
 
   // --- Her own life: her drives choose, the body plays it; moments of the day --------------------------------
   useEffect(() => {
@@ -971,7 +1175,10 @@ export function Companion() {
       const mood = l.mood;
       const st = stageRef.current;
       if (!mood || !st) return;
-      const engaged = l.chatOpen || !!s.press || flight.mode === 'held' || flight.mode === 'thrown' || now < s.orderedUntil;
+      // A game ends by itself when you're clearly busy: chatting, typing in another app, away, or she's hidden.
+      if (tag.playing && (l.chatOpen || s.focus > 0.3 || s.idle > 20 || s.hidden || s.locked)) act.current.endGame();
+      const engaged = l.chatOpen || !!s.press || flight.mode === 'held' || flight.mode === 'thrown' || now < s.orderedUntil
+        || tag.playing || petting.active;
       const step = life.tick({
         now, mood: mood.mood, asleep: mood.asleep, focus: s.focus, idleSec: s.idle, cursor: s.cursor,
         at: { x: flight.x, y: flight.y }, flying: flight.mode === 'fly',
@@ -997,6 +1204,12 @@ export function Companion() {
           quiet: isQuietApp(s.app?.kind) || now < s.quietUntil,
         }, memory.dueFollowUps(now).length > 0);
         if (ok) act.current.startTalking();
+        // Or maybe she'd rather play (play.ts wantsToPlay: lonely, lively, you're right there and not busy).
+        else if (!tag.playing && wantsToPlay({
+          now, idleSec: s.idle, focus: s.focus, energy: mood.mood.energy, company: life.wants.drives.company,
+          asleep: mood.asleep, busy: l.chatOpen || l.replying || !!l.said || s.starting,
+          quiet: isQuietApp(s.app?.kind) || now < s.quietUntil || s.hidden, stayPut: s.settings.stayPut,
+        })) act.current.invite();
       }
       // Once a minute, while you're here: anything to say about the time of day?
       if (n % 60 === 0 && s.idle < 60 && !mood.asleep && now >= s.quietUntil) {
@@ -1005,7 +1218,7 @@ export function Companion() {
       }
     }, 1000);
     return () => clearInterval(id);
-  }, [flight, life, s, memory]);
+  }, [flight, life, s, memory, tag, petting]);
 
   const onStage = (st: MimiStage | null) => {
     stageRef.current = st;
@@ -1050,6 +1263,12 @@ export function Companion() {
           <div className="confirm">
             <button type="button" className="yes" onClick={(e) => { e.stopPropagation(); confirm(true); }}>yes</button>
             <button type="button" onClick={(e) => { e.stopPropagation(); confirm(false); }}>no</button>
+          </div>
+        )}
+        {inviting && !confirming && !replying && (
+          <div className="confirm">
+            <button type="button" className="yes" onClick={(e) => { e.stopPropagation(); answerInvite(true); }}>yes!</button>
+            <button type="button" onClick={(e) => { e.stopPropagation(); answerInvite(false); }}>not now</button>
           </div>
         )}
         {chatOpen && !said && !replying && <p className="hint">hi! what is it?</p>}
@@ -1101,4 +1320,8 @@ function ThoughtsPanel({ t }: { t: Thought }) {
       )}
     </aside>
   );
+}
+
+function pick<T>(xs: T[]): T {
+  return xs[Math.floor(Math.random() * xs.length)];
 }

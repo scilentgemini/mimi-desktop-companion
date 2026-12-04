@@ -11,6 +11,8 @@ const listen = (channel) => (fn) => {
 contextBridge.exposeInMainWorld('desk', {
   platform: process.platform,
   onScreen: listen('screen'),
+  screenNow: () => ipcRenderer.invoke('mimi:screen-now'),
+  cross: (x, y) => ipcRenderer.send('mimi:cross', x, y), // carried or thrown past her screen's edge (desktop point)
   onCursor: listen('cursor'),
   onActivity: listen('activity'),
   onAway: listen('away'),

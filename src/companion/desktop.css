@@ -100,3 +100,12 @@ body { user-select: none; -webkit-font-smoothing: antialiased; }
 .bubble .mic { padding: 2px 6px; border: 0; background: transparent; font-size: 15px; opacity: 0.6; }
 .bubble .mic:hover, .bubble .mic.on { opacity: 1; }
 .bubble .mic.on { animation: pulse 1s ease-in-out infinite; }
+
+/* Hearts while you pet her (Companion.tsx floatHearts): up and away. Pixel ones move in steps like her dust. */
+#dust .heart { position: absolute; color: var(--mauve); line-height: 1; opacity: 0; animation: heart 1s ease-out both; }
+#dust .heart.pixel { animation: heart 1s steps(6, jump-none) both; } /* its box-shadows draw the heart in currentColor */
+@keyframes heart {
+  from { transform: translate(0, 0) scale(0.6); opacity: 0; }
+  20% { transform: translate(0, calc(var(--rise) * 0.2)) scale(1); opacity: 1; }
+  to { transform: translate(0, var(--rise)); opacity: 0; }
+}

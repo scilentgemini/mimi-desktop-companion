@@ -46,6 +46,9 @@ export class Flight {
   private spin = 0;
   private air = 0;
 
+  /** Is there another screen at this point (window pixels)? Then a throw sails through that edge instead of bouncing. */
+  through: ((x: number, y: number) => boolean) | null = null;
+
   constructor(x: number, y: number) {
     this.x = this.tx = x;
     this.y = this.ty = y;
@@ -56,6 +59,21 @@ export class Flight {
     this.bounds = { w, h, pad };
     this.tx = this.clampX(this.tx);
     this.ty = this.clampY(this.ty);
+  }
+
+  /** Her window moved (to another screen): the same spot on the desktop is (dx, dy) away in the new window. */
+  shift(dx: number, dy: number) {
+    this.x += dx; this.y += dy;
+    this.tx += dx; this.ty += dy;
+    this.hold = { x: this.hold.x + dx, y: this.hold.y + dy };
+  }
+
+  /** Put her right here, no flight (and hover here). */
+  place(x: number, y: number) {
+    this.x = this.tx = x;
+    this.y = this.ty = y;
+    this.vx = this.vy = 0;
+    if (this.mode !== 'held') this.mode = 'hover';
   }
 
   /** Fly somewhere at about `speed` px/s. */
@@ -104,9 +122,12 @@ export class Flight {
       this.vy *= keep;
       this.x += this.vx * dt;
       this.y += this.vy * dt;
-      // Edges are soft walls: she bumps off them and loses some speed.
-      if (this.x < pad || this.x > w - pad) { this.x = this.clampX(this.x); this.vx *= -BOUNCE; }
-      if (this.y < pad || this.y > h - pad) { this.y = this.clampY(this.y); this.vy *= -BOUNCE; }
+      // Edges are soft walls: she bumps off them and loses some speed. Unless another screen is on the other side
+      // and she's flying that way: then she sails on through (the page moves her window there).
+      const outX = this.x < pad ? -1 : this.x > w - pad ? 1 : 0, outY = this.y < pad ? -1 : this.y > h - pad ? 1 : 0;
+      // (Moving inward from beyond an edge, just after crossing onto this screen, isn't a wall: she glides on in.)
+      if (outX && outX === Math.sign(this.vx) && !this.through?.(outX < 0 ? -2 : w + 2, this.y)) { this.x = this.clampX(this.x); this.vx *= -BOUNCE; }
+      if (outY && outY === Math.sign(this.vy) && !this.through?.(this.x, outY < 0 ? -2 : h + 2)) { this.y = this.clampY(this.y); this.vy *= -BOUNCE; }
       if (Math.hypot(this.vx, this.vy) < 50) { // slow enough: she catches herself right here
         this.mode = 'hover';
         this.tx = this.x;

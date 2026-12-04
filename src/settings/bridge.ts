@@ -4,7 +4,7 @@
 import { DEFAULT_SETTINGS, type Settings } from '../companion/settings';
 
 /** The settings main keeps, including the few only main uses (shortcut, start at login, updates). */
-export type AllSettings = Settings & { hotkey: string; startAtLogin: boolean; updates: boolean };
+export type AllSettings = Settings & { hotkey: string; startAtLogin: boolean; updates: boolean; screen: string };
 export type Key = { value: string; label: string };
 
 export type PanelState = {
@@ -43,7 +43,7 @@ export type Panel = {
 const none = () => () => {};
 const stub: Panel = {
   get: async () => ({
-    settings: { ...DEFAULT_SETTINGS, hotkey: 'off', startAtLogin: false, updates: true },
+    settings: { ...DEFAULT_SETTINGS, hotkey: 'off', startAtLogin: false, updates: true, screen: 'main' },
     choices: {}, hotkeys: [], listenKeys: [], taken: { summon: false, talk: false },
     power: { low: false, why: '' }, cf: { saved: false, accountId: '' }, packaged: false, version: 'dev', platform: 'web',
     update: { state: 'idle', version: null, pct: 0, error: '', updatable: false },

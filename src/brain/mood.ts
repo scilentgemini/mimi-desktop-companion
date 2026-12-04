@@ -9,6 +9,8 @@ export type Sense =
   | { type: 'poked' } // clicked
   | { type: 'dragged' } // spun around
   | { type: 'near' } // the cursor came over her
+  | { type: 'petted' } // stroked: the cursor going back and forth over her head
+  | { type: 'played' } // a game of tag ended
   | { type: 'activity' } // any input at all: you're still there
   | { type: 'milestone' } // she just learned a big step
   | { type: 'confused' } // she got worse on unseen text
@@ -44,6 +46,8 @@ const EFFECTS: Record<string, { d: Partial<Mood>; why: string }> = {
   poked: { d: { patience: -0.18, happiness: 0.02 }, why: 'you poked her' },
   dragged: { d: { patience: -0.25, energy: 0.05 }, why: 'you spun her around' },
   near: { d: { happiness: 0.02 }, why: 'you came close' },
+  petted: { d: { happiness: 0.12, patience: 0.15, energy: -0.02 }, why: 'you petted her' }, // calms her, a little sleepy, like a cat
+  played: { d: { happiness: 0.15, energy: -0.08 }, why: 'you played tag with her' }, // fun, and tiring
   milestone: { d: { happiness: 0.15, energy: 0.05 }, why: 'she learned a big step' },
   confused: { d: { happiness: -0.04 }, why: 'unseen text got harder' },
 };

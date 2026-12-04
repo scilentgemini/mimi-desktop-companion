@@ -25,9 +25,14 @@ chat with her.
   on your computer; nothing you say is recorded or sent anywhere.
 - 📝 **She keeps things for you.** "remind me at 3 to call the printer", "note: the client wants mauve",
   "add coffee beans to my list". Reminders pop up at the right time, even while you're in another app.
-- 👾 **3D or pixel art.** Switch her to a pixel-art sprite from the menu: same Mimi, same gestures and moods.
+- 👾 **Pixel art or 3D.** She starts as a pixel-art sprite; untick *Pixel style* in the menu for her 3D body. Same
+  Mimi, same gestures and moods.
 - 🫳 **Pick her up.** Drag her anywhere, or throw her and watch her glide, bump off the screen edge and catch
   herself.
+- 🖥️ **More than one screen?** She lives on one: drag or throw her to another, or pick it in Settings. "Call her
+  over" brings her to whichever screen you're on.
+- 💜 **Play with her.** Pet her head with your cursor, or play tag: ask "wanna play tag?", and now and then
+  she'll ask you.
 
 > Early version: developed and tested on macOS (Apple silicon). **Windows is a preview**: it's built and checked
 > automatically, but hasn't been tried on real Windows machines yet.
@@ -152,7 +157,9 @@ It's charming, but much less clever.
 | "what do you remember about me?" | tells you; "forget that …" makes her forget it |
 | Click a bubble she started | answers her: the chat opens with her line in it |
 | `Esc`, or click elsewhere with nothing typed | closes the chat |
-| Drag her | carries her; let go mid-swing to throw her |
+| Drag her | carries her; let go mid-swing to throw her. Carry or throw her onto another screen and she stays there |
+| Move your cursor back and forth over her head (no click) | enjoys being petted: happy eyes, ear wiggles, hearts |
+| "let's play" / "wanna play tag?" | plays tag: she chases your cursor first; once she's caught it you're it, so click her to tag her back. A few tags make a game; `Esc` ends it early, and so does opening the chat or getting back to work |
 | Leave your computer | dozes off in her corner, and wakes up when you're back |
 
 Her moods change through the day: livelier in the morning, sleepier late at night, a bit grumpy if you keep poking
@@ -170,7 +177,7 @@ Everything else is in the **Settings** window, with a line under each choice say
 | Section | What's there |
 |---|---|
 | **Look** | Style (3D · Pixel art) · Size · Personality (Predictable · Balanced · Impulsive) · whether *low power* is on. Low power is **automatic**: on battery, in macOS Low Power Mode or when the Mac runs hot, she's drawn about half as often and at normal (1×) resolution, roughly a third less CPU |
-| **Movement** | Speed (Calm · Normal · Zippy) · **Stay put** (she stays in her spot, still floating gently; *Call her over* still brings her) · **Keep near the edges** (when she wanders, she keeps to the edges and corners of your screen) |
+| **Movement** | Speed (Calm · Normal · Zippy) · **Stay put** (she stays in her spot, still floating gently; *Call her over* still brings her) · **Keep near the edges** (when she wanders, she keeps to the edges and corners of your screen) · **Screen** (with more than one screen: which one she lives on; also in the menu as *Move her to*) |
 | **Brain** | On this computer (Ollama) · Cloudflare (your own key, sends your chats) · Her own little brain. Your **Cloudflare key** (check & save, remove) and the **local model** (get Ollama, download her model, no commands to type) are right there · Replies (Careful · Normal · Playful) |
 | **Voice** | Speak her replies (system voice, never while quiet or in a call app) · Listen for "mimi" (keeps the microphone on; paused while she's hidden, quiet, in a call app, or you're away) · Hearing (On this computer (Whisper) · Cloudflare · Basic) · Talk shortcut · Summon shortcut |
 | **Privacy & memory** | Notice which app I'm using (the app's name only) · the apps and sites she may open, each removable · open her memory file · open her action log · forget everything |

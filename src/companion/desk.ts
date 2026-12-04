@@ -9,10 +9,15 @@ import type { MemoryData } from '../brain/memory';
 import type { Action } from '../brain/actions';
 
 export type Activity = { idle: number; focus: number };
+export type Rect = { x: number; y: number; width: number; height: number };
 
 export type Desk = {
   platform: string;
-  onScreen: On<{ x: number; y: number; width: number; height: number }>;
+  /** Her window's place on the desktop. `was`/`why` when it moved to another screen; `screens`: every screen's work area. */
+  onScreen: On<Rect & { was?: Rect; why?: 'drag' | 'call' | 'choice' | 'refit'; screens?: Rect[] }>;
+  /** She was carried or thrown past her screen's edge to this desktop point: main moves her to the screen there. */
+  cross(x: number, y: number): void;
+  screenNow(): Promise<Rect & { screens: Rect[] }>;
   onCursor: On<{ x: number; y: number }>;
   onActivity: On<Activity>;
   onAway: On<string>;
@@ -84,7 +89,8 @@ export type Desk = {
 const none: On<never> = () => () => {};
 const stub: Desk = {
   platform: 'web',
-  onScreen: none, onCursor: none, onActivity: none, onAway: none, onBack: none,
+  onScreen: none, cross: () => {},
+  screenNow: async () => ({ x: 0, y: 0, width: innerWidth, height: innerHeight, screens: [] }), onCursor: none, onActivity: none, onAway: none, onBack: none,
   onSummon: none, onCome: none, onBlur: none, onSettings: none, onApp: none, appNow: async () => null,
   setClickable: () => {}, focus: () => {}, release: () => {}, showNow: () => {}, onQuiet: none, onPower: none,
   act: async () => ({ ok: false, error: "i can't do that in a browser" }), allow: () => {},
