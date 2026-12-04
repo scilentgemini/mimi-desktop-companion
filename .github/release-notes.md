@@ -13,9 +13,15 @@ written for Windows too but haven't been tried on it yet: if one doesn't work, t
 
 ## What's new
 
-- **Fixed: "Couldn't check: GitHub said 403"** in Settings → General. On a Mac, Mimi now looks for updates through
-  GitHub's releases feed instead of its API, which only allows a few checks an hour per internet address (so
-  homes and offices sharing one address could run out).
+- **She sleeps properly now.** When you leave your computer and she naps, her eyes close, her head nods down, she
+  breathes slowly and little z's float up. When you're back she wakes with a big stretch.
+- **She nods off late at night.** After midnight, if she's tired and nobody has talked to her or clicked her for a
+  while, she may doze off right where she is, even while you work. Click her or say something to wake her, or she
+  wakes up by herself after a little nap.
 
-Everything from 0.4.0 (finding files, computer controls, quick answers, hard moments, her new icon and more) is in
-the [0.4.0 notes](https://github.com/scilentgemini/mimi-desktop-companion/releases/tag/v0.4.0).
+**Updating from 0.4.1 on a Mac:** use **Settings → General → Check now → Update** and she updates herself, with no
+"Open Anyway" step.
+
+Earlier changes: [0.4.1](https://github.com/scilentgemini/mimi-desktop-companion/releases/tag/v0.4.1) fixed the
+update check, and [0.4.0](https://github.com/scilentgemini/mimi-desktop-companion/releases/tag/v0.4.0) brought finding
+files, computer controls, quick answers and more.

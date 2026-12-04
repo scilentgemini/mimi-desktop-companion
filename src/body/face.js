@@ -52,7 +52,8 @@ export function createFace(model, { reduced = false } = {}) {
     const expr = { happy: 0, wide: 0 };                  // current, damped
     const want = { happy: 0, wide: 0 };                  // target
     let blinkT = -1;                                     // seconds into a blink, -1 = none
-    let droop = 0, droopTarget = 0;                      // sleepy half-closed lids
+    let droop = 0, drowsyV = 0;                          // lids: 0 open, 0.62 sleepy (drowsy dial), 1 shut
+    let sleepT = -1;                                     // seconds since she fell asleep, -1 = awake
     // Smile mode: on and off in turns (2.2 s smiling, 2.8 s normal), under any short expression.
     // A smile that never drops reads as a frozen face.
     let smiling = false, smileT = 0;
@@ -73,6 +74,13 @@ export function createFace(model, { reduced = false } = {}) {
         return 0;
     }
 
+    // Falling asleep: heavy lids, they drift shut, open a little once (fighting it), then close for good.
+    function sleepCurve(t) {
+        if (t < 1.6) return 0.85;
+        if (t < 2.6) return 0.45;
+        return 1;
+    }
+
     function update(dt) {
         glow.value = THREE.MathUtils.damp(glow.value, glow.target, 3, dt);
         glow.pulse += dt;
@@ -82,7 +90,8 @@ export function createFace(model, { reduced = false } = {}) {
 
         let b = 0;
         if (blinkT >= 0) { blinkT += dt; b = blinkCurve(blinkT); if (blinkT > 0.3) blinkT = -1; }
-        droop = THREE.MathUtils.damp(droop, droopTarget, 2, dt);
+        if (sleepT >= 0) sleepT += dt;
+        droop = THREE.MathUtils.damp(droop, sleepT >= 0 ? sleepCurve(sleepT) : 0.62 * drowsyV, 2, dt);
         if (smiling) smileT = (smileT + dt) % SMILE_CYCLE;
         const smile = smiling && smileT < SMILE_ON;
         expr.happy = THREE.MathUtils.damp(expr.happy, smile ? 1 : want.happy, 9, dt);
@@ -111,8 +120,9 @@ export function createFace(model, { reduced = false } = {}) {
         /** Glow brightness: 1 normal, ~0.25 asleep, ~1.4 pulsing while thinking. */
         glow(v) { glow.target = v; },
         breathe(v) { breath = v; },
-        sleepy(on) { droopTarget = on ? 0.62 : 0; },
+        /** Asleep: her eyes drift shut and stay shut (over the drowsy dial) until sleepy(false). */
+        sleepy(on) { if (on && sleepT < 0) sleepT = 0; else if (!on) sleepT = -1; },
         /** Heavy lids as a dial: 0 = wide awake, 1 = the sleepy droop. For a mood that tires gradually. */
-        drowsy(v) { droopTarget = 0.62 * Math.min(1, Math.max(0, v)); },
+        drowsy(v) { drowsyV = Math.min(1, Math.max(0, v)); },
     };
 }

@@ -10,7 +10,7 @@ import intents from '../brain/intents.json';
 // Everything that makes Mimi *her* on a page, in one place: her body, her ears and her mood.
 // Any part of the page (the chat, either lab) reports what happened through this, and she reacts.
 
-export type MoodView = { mood: Mood; asleep: boolean; log: LogEntry[]; quietMs: number; hour: number };
+export type MoodView = { mood: Mood; asleep: boolean; nodding: boolean; log: LogEntry[]; quietMs: number; hour: number };
 export type MimiApi = ReturnType<typeof useMimi>;
 
 const MIND_KEY = 'mimi-mind'; // her mood between visits, in this browser
@@ -31,7 +31,7 @@ export function useMimi() {
 
   const showMood = () => {
     const m = mindRef.current;
-    if (m) setMoodView({ mood: { ...m.mood }, asleep: m.asleep, log: m.log, quietMs: m.quietFor(), hour: new Date().getHours() });
+    if (m) setMoodView({ mood: { ...m.mood }, asleep: m.asleep, nodding: m.nodding, log: m.log, quietMs: m.quietFor(), hour: new Date().getHours() });
   };
 
   // Senses → her mind → a reaction that fits her mood → her body. `base` is the default reaction (from intents.json).
@@ -41,7 +41,7 @@ export function useMimi() {
     const wasAsleep = m.asleep;
     const felt = { ...m.mood }; // she reacts the way she felt when it happened (a 1 a.m. hello gets a sleepy nod)
     const changed = m.sense(s);
-    if (wasAsleep && !m.asleep) feel({ type: 'act', reaction: { express: 'wide', ms: 650 } }); // eyes pop open
+    if (wasAsleep && !m.asleep) stageRef.current?.sleep(false); // she wakes: a blink, a stretch, then wide eyes
     if (!changed) return;
     const own = s.type === 'milestone' || s.type === 'confused'; // her own moments don't cut you off
     feel({ type: 'act', reaction: reactionFor(s, felt, base), target, interrupt: !own });
@@ -147,6 +147,7 @@ export function useMimi() {
   };
 
   return {
+    mind: () => mindRef.current, // dev tools only
     feel,
     notice,
     hear,

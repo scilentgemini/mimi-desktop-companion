@@ -18,7 +18,7 @@ export type Sense =
   | { type: 'returned'; awayMs: number }; // you came back to the page
 
 export type LogEntry = { at: number; text: string };
-export type MindState = { mood: Mood; asleep: boolean; savedAt: number };
+export type MindState = { mood: Mood; asleep: boolean; nodding?: boolean; savedAt: number };
 
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
 const MIN = 60_000;
@@ -26,6 +26,12 @@ const HOUR = 60 * MIN;
 const IDLE_AFTER = 30_000; // quiet this long and she starts to tire
 const SLEEP_BELOW = 0.12; // energy at which, if you're still quiet, she dozes off
 const NEAR_EVERY = 15_000; // a hovering cursor only counts once per 15 s
+// Nodding off: after midnight, tired, and nobody has talked to her or touched her for a while, she dozes even
+// while you're working. Your typing doesn't wake her then; a click or a message does, or she wakes by herself.
+const NOD_HOURS = (hour: number) => hour < 5; // 00:00–04:59
+const NOD_BELOW = 0.3; // energy (her baseline after midnight is 0.25)
+const NOD_AFTER = 10 * MIN; // without any contact with her
+const NOD_FOR = 15 * MIN; // then she wakes up by herself
 
 /** Her "normal" for this hour: lively in the morning, flat after midnight. */
 export function baseline(hour: number): Mood {
@@ -57,12 +63,17 @@ const EFFECTS: Record<string, { d: Partial<Mood>; why: string }> = {
 export class Mind {
   mood: Mood;
   asleep: boolean;
+  /** Asleep from nodding off (late at night, with you around), not from you being away. */
+  nodding = false;
   log: LogEntry[] = [];
   private lastInput: number;
+  private lastContact: number; // last time you did something *to her* (talked, clicked, petted…), not just typing
+  private noddedAt = 0;
   private lastNear = 0;
 
   constructor(saved: MindState | null, now = Date.now()) {
     this.lastInput = now;
+    this.lastContact = now;
     this.asleep = false;
     if (!saved) {
       this.mood = baseline(new Date(now).getHours());
@@ -82,6 +93,9 @@ export class Mind {
       this.asleep = true;
       this.note('she dozed off: tired and nobody around', now);
     }
+    const late = NOD_HOURS(new Date(now).getHours());
+    if (!this.asleep && !busy && late && this.mood.energy < NOD_BELOW && now - this.lastContact > NOD_AFTER) this.nodOff(now);
+    if (this.nodding && now - this.noddedAt > NOD_FOR) this.wake('she woke up from a little nap', 0.1, now);
   }
 
   /** She notices something. Returns false when it changed nothing worth reacting to. */
@@ -90,12 +104,12 @@ export class Mind {
       if (now - this.lastNear < NEAR_EVERY) return false;
       this.lastNear = now;
     }
-    if (s.type !== 'milestone' && s.type !== 'confused') this.lastInput = now;
-    if (this.asleep && s.type !== 'milestone' && s.type !== 'confused') {
-      this.asleep = false;
-      this.mood.energy = clamp(this.mood.energy + 0.15);
-      this.note('you woke her up', now);
-    }
+    const own = s.type === 'milestone' || s.type === 'confused';
+    if (!own) this.lastInput = now;
+    // Contact: something you did to her. Typing elsewhere (activity) or the cursor passing over her (near) isn't.
+    const contact = !own && s.type !== 'activity' && s.type !== 'near';
+    if (contact) this.lastContact = now;
+    if (this.asleep && (this.nodding ? contact : !own)) this.wake('you woke her up', 0.15, now);
     if (s.type === 'activity') return false;
     if (s.type === 'returned') {
       const days = s.awayMs > 24 * HOUR;
@@ -105,6 +119,22 @@ export class Mind {
     const key = s.type === 'heard' ? (s.intent in EFFECTS ? s.intent : 'other') : s.type;
     this.push(EFFECTS[key].d, EFFECTS[key].why, now);
     return true;
+  }
+
+  /** She nods off where she is (also the dev tools' way to see her sleep: `__mimi.mind().nodOff()`). */
+  nodOff(now = Date.now()) {
+    this.asleep = true;
+    this.nodding = true;
+    this.noddedAt = now;
+    this.note('she nodded off: it is very late', now);
+  }
+
+  private wake(why: string, energy: number, now: number) {
+    this.asleep = false;
+    this.nodding = false;
+    this.lastContact = now; // awake again: the next nod is NOD_AFTER from now
+    this.mood.energy = clamp(this.mood.energy + energy);
+    this.note(why, now);
   }
 
   /** How long since you last did anything (ms). */

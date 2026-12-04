@@ -21,6 +21,8 @@ export interface MimiStage {
   attend(el: Element | null): void;
   pointAt(el: Element): boolean;
   setSleepAllowed(on: boolean): void;
+  /** Asleep: eyes shut, head and arms hang. Waking (false) plays a blink and a stretch, then wide eyes. */
+  sleep(on: boolean): void;
   /** spin in turns; lean/tip in radians; lift in metres; vx/vy her speed on screen (px/s, swings her arms); moving = flying. */
   /** Her shadow's centre on screen (window CSS px). */
   floorSpot(): { x: number; y: number };

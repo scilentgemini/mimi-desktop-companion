@@ -57,6 +57,7 @@ export function reactTo(stage: MimiStage, e: LearningEvent) {
 export function carry(stage: MimiStage, p: Posture, thinking: boolean) {
   stage.glow(thinking ? 1.4 : p.glow);
   stage.drowsy(p.drowsy);
+  stage.sleep(p.asleep);
   stage.smile(p.smile);
   stage.setPose({ follow: p.follow });
 }

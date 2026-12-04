@@ -248,6 +248,20 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
         sleepAllowed = on;
         if (!on && asleep) wake(); else if (!on) clearTimeout(sleepTimer); else wake();
     }
+    // Asleep (the desktop body's mood says so, via sleep()): eyes shut, head tipped down, arms and ears hanging
+    // (`rest` eases 0 → 1). Waking up: a blink, a stretch with both arms up and her head back, then wide eyes.
+    let resting = false, rest = 0, stretchT = -1;
+    const STRETCH_S = 1.4;
+    function sleep(on) {
+        if (on === resting) return;
+        resting = on;
+        face?.sleepy(on);
+        if (on) return;
+        if (reduced) { face?.express('wide', 650); return; }
+        face?.blink();
+        stretchT = 0;
+        setTimeout(() => { face?.blink(); face?.express('wide', 650); }, STRETCH_S * 1000);
+    }
     const wakeEvents = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'];
     for (const ev of wakeEvents) window.addEventListener(ev, wake, { passive: true });
 
@@ -499,6 +513,10 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
         if (pixel && artPx) pixel.setDitherShift(pose.bob / artPx);
         face?.breathe(reduced ? 0 : up);                                   // eyes a touch brighter at the top
 
+        rest = THREE.MathUtils.damp(rest, resting && !reduced ? 1 : 0, resting ? 0.8 : 4, dt); // drifts off slowly, wakes fast
+        if (stretchT >= 0 && (stretchT += dt) > STRETCH_S) stretchT = -1;
+        const stretch = stretchT < 0 ? 0 : Math.sin(Math.PI * stretchT / STRETCH_S) ** 2; // 0 → 1 → 0
+
         const follow = !reduced && !drag.active && performance.now() - look.lastMove < 3000;
         let yaw = 0, pitch = 0;
         if (follow && bones.head) {
@@ -531,8 +549,11 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
         const facing = Math.abs(((((pose.spin + drag.spin) % 1) + 1.5) % 1 - 0.5) * Math.PI * 2 + hy + ty);
         const eyeFade = 1 - sm(30 * DEG, MAX_FACING, facing);
         const ey = cl(look.yaw + drag.keep - hy - ty, LIMITS.eyes.yaw) * eyeFade, ep = cl(look.pitch - hp - tp, LIMITS.eyes.pitch) * eyeFade;
+        // Asleep her head hangs (+ pitch = down); the stretch throws it back. Added after the eyes on purpose: they
+        // move with her head here instead of rolling to keep looking at the cursor.
+        const hpRest = hp + (rest * 16 - stretch * 12) * DEG, tpRest = tp + (rest * 5 - stretch * 6) * DEG;
         saved.clear();
-        for (const [b, y, p, r] of [[bones.torso, ty, tp, 0], [bones.head, hy, hp, 0], [bones.eyes_look, ey, ep, 0]]) {
+        for (const [b, y, p, r] of [[bones.torso, ty, tpRest, 0], [bones.head, hy, hpRest, 0], [bones.eyes_look, ey, ep, 0]]) {
             if (!b) continue;
             saved.set(b, b.quaternion.clone());
             addModelRot(b, mq, y, p, r);
@@ -547,9 +568,11 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
             const tilt = pose.lean * 0.8;                          // the high side lifts more, like a tightrope walker
             const back = C(speed * 0.0003, 0, 0.45);               // arms trail behind a fast move
             const t = timer.getElapsed();
+            const alive = 1 - rest * 0.8;                           // asleep the little corrections almost stop
+            const up = stretch * 1.9 - rest * 0.15;                // stretch: both arms up over her head; asleep: they hang in
             const target = {                                       // plus tiny constant corrections: alive while hovering
-                L: { s: spread + tilt + 0.035 * Math.sin(t * 1.7), b: back + 0.03 * Math.sin(t * 1.1 + 1) },
-                R: { s: spread - tilt + 0.035 * Math.sin(t * 1.5 + 2), b: back + 0.03 * Math.sin(t * 1.3) },
+                L: { s: spread + tilt + up + 0.035 * alive * Math.sin(t * 1.7), b: back - stretch * 0.2 + 0.03 * alive * Math.sin(t * 1.1 + 1) },
+                R: { s: spread - tilt + up + 0.035 * alive * Math.sin(t * 1.5 + 2), b: back - stretch * 0.2 + 0.03 * alive * Math.sin(t * 1.3) },
             };
             const w = busy ? 0.25 : 1;                             // a wave or point clip leads; balance just colours it
             for (const side of ['L', 'R']) {
@@ -559,7 +582,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
                 const bone = bones[`arm${side}`];
                 saved.set(bone, bone.quaternion.clone());
                 // arm.L hangs on her +x side, so "out" is +z roll for it and -z roll for arm.R; +x pitch swings back.
-                addModelRot(bone, mq, 0, C(a.b, -0.3, 0.6) * w, C(a.s, -0.25, 0.9) * w * (side === 'L' ? 1 : -1));
+                addModelRot(bone, mq, 0, C(a.b, -0.3, 0.6) * w, C(a.s, -0.25, 0.9 + stretch * 1.2) * w * (side === 'L' ? 1 : -1));
             }
         }
         // Ears (see `ears` above): driven by how fast she moves up or down, bob and flight together, so they lag
@@ -569,7 +592,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
             const sink = C(pose.bobVel / (BOB_PX * 2.1), -1, 1) * 0.5 + C(pose.vy / 700, -1, 1) * 0.5; // + = going down
             ears.v += ((sink * 0.16 - ears.a) * 60 - ears.v * 6) * dt;    // under-damped spring: a little flop
             ears.a += ears.v * dt;
-            const roll = C(ears.a, -0.25, 0.25) * (busy ? 0.3 : 1);        // an ear_wiggle clip leads
+            const roll = C(ears.a, -0.25, 0.25) * (busy ? 0.3 : 1) + EAR_DROOP * rest; // an ear_wiggle clip leads; asleep they droop
             for (const [bone, sign] of [[bones.earL, 1], [bones.earR, -1]]) {
                 saved.set(bone, bone.quaternion.clone());
                 addModelRot(bone, mq, 0, 0, roll * sign);
@@ -579,6 +602,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
         readProbe(); // must be in the same task as render: after it, the browser may clear the drawing buffer
     }, frameGap);
 
+    const EAR_DROOP = 0.22; // asleep: ears rolled out and down (radians)
     const BOB_PX = 4; // her usual bob height (flight.ts), for how much the shadow changes
     /** How many CSS px on screen one metre of floor under her is, sideways (x) and towards the camera (z). */
     const _ppm = { x: 1, z: 1 };
@@ -656,6 +680,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
         express: (name, ms) => face?.express(name, ms),
         glow: (v) => face?.glow(v),
         drowsy: (v) => face?.drowsy(v),
+        sleep,
         smile: (on) => face?.smile(on),
         has: (name) => !!actions[name],
         isBusy: () => busy,

@@ -5,7 +5,7 @@ import type { Mood, Sense } from './mood';
 //   reaction: a one-off clip/expression for a moment (you said hi, you poked her)
 //   posture:  how she carries herself all the time (eye glow, droopy lids, how keenly she follows you)
 
-export type Posture = { glow: number; drowsy: number; follow: number; smile: boolean };
+export type Posture = { glow: number; drowsy: number; follow: number; smile: boolean; asleep: boolean };
 
 const grumpy = (m: Mood) => m.patience < 0.35;
 const tired = (m: Mood) => m.energy < 0.3;
@@ -49,12 +49,13 @@ export function reactionFor(s: Sense, m: Mood, base: Reaction = {}): Reaction | 
 }
 
 export function postureFor(m: Mood, asleep: boolean): Posture {
-  if (asleep) return { glow: 0.3, drowsy: 1, follow: 0.2, smile: false };
+  if (asleep) return { glow: 0.3, drowsy: 1, follow: 0, smile: false, asleep: true };
   return {
     glow: 0.6 + 0.5 * m.energy, // brighter eyes when she's lively
     drowsy: m.energy < 0.3 ? (0.3 - m.energy) / 0.3 * 0.7 : 0, // lids start to droop below 0.3
     follow: 0.35 + 0.65 * m.energy * (grumpy(m) ? 0.4 : 1), // grumpy: she half-ignores your cursor
     smile: m.happiness > 0.82 && !grumpy(m),
+    asleep: false,
   };
 }
 

@@ -11,7 +11,9 @@ chat with her.
 - 🎈 **She has a life of her own.** Curiosity sends her exploring, wanting company brings her over to see what
   you're doing, and when you're typing hard she politely moves out of your way. Nobody scripts these choices:
   she weighs what she wants and picks, sometimes surprisingly.
-- 💤 **She gets tired.** Leave your computer and she drifts to a corner for a nap, then wakes up when you're back.
+- 💤 **She gets tired.** Leave your computer and she drifts to a corner for a nap: eyes shut, head nodding, little z's
+  floating up. When you're back she wakes with a stretch. Very late at night she may nod off even while you work,
+  until you click her or say something.
 - 💬 **She talks.** Click her or press a shortcut and type. She answers with a language model, either running
   **on your own computer** (free, private, offline) or on **Cloudflare** with your own account (no download, works on
   any computer), and waves, hops or flies over when it fits.

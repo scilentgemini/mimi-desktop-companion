@@ -116,6 +116,29 @@ function kickDust(x: number, y: number, art: number) {
 // A small heart, the way her art is drawn: 7×6 art pixels in pixel style, a smooth mauve one in 3D.
 const HEART = ['.XX.XX.', 'XXXXXXX', 'XXXXXXX', '.XXXXX.', '..XXX..', '...X...'];
 
+// Her sleep z's, drawn like her art in pixel style: a small one and a big one, in turns.
+const ZEDS = [['XXXX', '..X.', '.X..', 'XXXX'], ['XXXXX', '...X.', '..X..', '.X...', 'XXXXX']];
+
+/** One "z" drifting up and away from her head while she sleeps. Same layer and drawing as her hearts. */
+function floatZ(x: number, y: number, art: number, big: boolean) {
+  const layer = document.getElementById('dust');
+  if (!layer || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const z = document.createElement('b');
+  if (art) {
+    const snap = (v: number) => Math.round(v / art) * art;
+    const shape = ZEDS[big ? 1 : 0], cell = art * 2; // each dot of the z is 2×2 art pixels: readable, still her pixels
+    z.className = 'zed pixel';
+    z.style.cssText = `left:${snap(x)}px;top:${snap(y)}px;width:${cell}px;height:${cell}px;--dx:${snap(26)}px;--rise:${-snap(48)}px;` +
+      `box-shadow:${shape.flatMap((row, r) => [...row].map((c, col) => (c === 'X' ? `${col * cell}px ${r * cell}px` : ''))).filter(Boolean).join(',')};`;
+  } else {
+    z.className = 'zed';
+    z.textContent = 'z';
+    z.style.cssText = `left:${x}px;top:${y}px;--dx:26px;--rise:-48px;font-size:${big ? 22 : 15}px`;
+  }
+  z.addEventListener('animationend', () => z.remove());
+  layer.appendChild(z);
+}
+
 /** Hearts floating up from her head while you pet her. Plain DOM in the same layer as her dust. */
 function floatHearts(x: number, y: number, art: number, n = 1) {
   const layer = document.getElementById('dust');
@@ -158,6 +181,7 @@ export function Companion() {
       life, flight, stage: () => stageRef.current, s: () => s, petting, tag, play: () => act.current.startGame(), // dev: start a game of tag
       invite: () => act.current.invite(), // dev: she asks you to play
       memory: () => memory, talk: () => act.current.startTalking(), // dev: inspect her memory, make her speak first
+      mind: mimi.mind, // dev: __mimi.mind().nodOff() puts her to sleep, a click wakes her
       ears: () => ears, // dev: ears.hearRecording(samples) tests listening without a microphone
       whisper: (audio: Float32Array) => transcribe(audio), // dev: compare Whisper with Vosk on recordings
     };
@@ -1356,13 +1380,15 @@ export function Companion() {
       const step = life.tick({
         now, mood: mood.mood, asleep: mood.asleep, focus: s.focus, idleSec: s.idle, cursor: s.cursor,
         at: { x: flight.x, y: flight.y }, flying: flight.mode === 'fly',
-        screen: { w: innerWidth, h: innerHeight, pad: s.pad }, stayPut: s.settings.stayPut || now < s.quietUntil, edges: s.settings.edges, engaged,
+        screen: { w: innerWidth, h: innerHeight, pad: s.pad }, stayPut: s.settings.stayPut || now < s.quietUntil || mood.nodding, edges: s.settings.edges, engaged,
       });
       if (step?.go) flight.goTo(step.go.x, step.go.y, step.go.speed * s.speed);
       if (step?.clip) {
         if (step.happy) st.express('happy', 2000);
         st.react(step.clip);
       }
+      // Asleep: a z floats up from her head every couple of seconds (small, big, small…).
+      if (mood.asleep && n % 2 === 0 && !s.hidden && !s.locked) floatZ(flight.x + s.size * 0.12, flight.y - s.size * 0.3, st.pixelSize(), n % 4 === 0);
       if (showThoughts.current) setThoughts(life.thought());
       act.current.syncEars(); // start or stop listening for "mimi" as things change (cheap when nothing does)
       // Reminders: when their time comes and you're at the computer (otherwise as soon as you're back).

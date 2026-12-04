@@ -27,6 +27,7 @@ const ACCEL = 3.2; // how quickly she reaches the speed she wants (1/s); lower =
 const ARRIVE_PX = 140; // starts slowing down this far from the target
 const THROW_DRAG = 2.4; // air drag after a throw (1/s): a hard fling carries ~speed/2.4 px
 const BOUNCE = 0.45; // how much speed survives hitting a screen edge
+const SINK = 6; // asleep she floats this much lower (px)
 
 export class Flight {
   x: number;
@@ -40,6 +41,7 @@ export class Flight {
   private hold = { x: 0, y: 0 };
   private t = Math.random() * 10; // bob phase
   private bobAmp = 4; // current bob height (px), eased toward its target so starting/stopping never jumps
+  private sink = 0; // how far she has sunk while asleep (px, up to SINK)
   private bounds = { w: 800, h: 600, pad: 80 };
   private lean = 0;
   private tip = 0;
@@ -169,7 +171,9 @@ export class Flight {
     this.t += dt * (asleep ? 0.55 : 1);
     const ampTarget = this.mode === 'held' ? 0 : asleep ? 2 : 4;
     this.bobAmp += (ampTarget - this.bobAmp) * (1 - Math.exp(-2.5 * dt)); // ~1 s to settle or start again
-    const bob = Math.sin(this.t * 2.1) * this.bobAmp;
+    // Asleep she also sinks a little lower (SINK px), easing down over a few seconds: resting, not hovering.
+    this.sink += ((asleep && this.mode !== 'held' ? SINK : 0) - this.sink) * (1 - Math.exp(-(asleep ? 0.7 : 3) * dt));
+    const bob = Math.sin(this.t * 2.1) * this.bobAmp + this.sink;
     const bobVel = Math.cos(this.t * 2.1) * 2.1 * this.bobAmp * (asleep ? 0.55 : 1);
 
     // Height off her "ground": picked up = all the way up; flung = up with the speed, sinking back as air slows
