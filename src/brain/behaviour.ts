@@ -23,6 +23,8 @@ export function reactionFor(s: Sense, m: Mood, base: Reaction = {}): Reaction | 
       return s.type === 'poked' ? { clip: pick(['wave', 'nod', 'ear_wiggle', 'hop']) } : null; // a drag already shows
     case 'petted':
       return grumpy(m) ? { clip: 'ear_wiggle' } : { clip: 'ear_wiggle', express: 'happy', ms: 1800 }; // even a grumpy Mimi softens
+    case 'hurt':
+      return { clip: 'look_around' }; // no hop, no smile: she looks away for a moment
     case 'played':
       return tired(m) ? { clip: 'nod', express: 'happy', ms: 1500 } : { clip: 'hop', express: 'happy', ms: 2000 };
     case 'near':

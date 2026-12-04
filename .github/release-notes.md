@@ -20,6 +20,9 @@ Please tell us how it went with the **Windows test report** form under Issues.
   free?", "why is my mac so slow?": answered straight from your computer, no brain needed.
 - File search no longer touches your folders itself (dates come from Spotlight), so macOS doesn't ask for folder
   access, and she tells you if Spotlight is off.
+- **Hard moments.** If you tell her you might hurt yourself, she answers carefully and offers a **find a
+  helpline** button, then stays gentle for a while. Insults make her a little hurt instead of being echoed back,
+  and she never swears or slips into stiff "I cannot…" replies, whichever brain is answering.
 - New installs start **small** (Settings → Look → Size for bigger). If you already use her, your size stays.
 - **Open folders.** "open downloads", "open my mimi folder": standard folders open right away; for your own, she
   opens the one with that name, or asks which one if you have several.

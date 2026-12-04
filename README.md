@@ -1,6 +1,6 @@
 # Mimi Desktop
 
-**Mimi** is a small stone-white robot with a mauve visor, and the mascot of [Mauveine Tech](https://mauveine.tech).
+**Mimi** is a little white robot with a mauve visor, and part of the [Mauveine Tech](https://mauveine.tech) family.
 This app lets her live on your desktop: she hovers beside your windows, has moods and wants of her own, and you can
 chat with her.
 
@@ -223,6 +223,10 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   time. On a Mac, dark mode and hiding windows need your OK for *System Events* once, and the trash for *Finder*
   (macOS asks). Every action is written to
   `actions.log` (Settings → Privacy & memory → Open action log).
+- **Hard moments**: if you tell her you might hurt yourself, she answers the same careful way whatever brain is
+  picked, with a **find a helpline** button (findahelpline.com, free lines in most countries), and stays gentle for
+  a while. Insults make her a little hurt (she never repeats them); a few in a row and she goes quiet for 5 minutes.
+  Whatever her brain says passes a check first: no swearing, and no out-of-character "I cannot…" refusals.
 - **Her voice** uses your system's built-in voices, so nothing is sent anywhere.
 - **Her ears** (only if you use voice): speech is recognised on your computer with [Vosk](https://alphacephei.com/vosk).
   The first time, she downloads its English model once (~40 MB, from the Vosk project) into her data folder. Nothing

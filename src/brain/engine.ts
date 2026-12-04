@@ -19,6 +19,8 @@ export type InnerState = {
   youBusy: boolean; // you've been typing steadily
   /** Which app they're in, as a sentence (apps.ts appNote), only if they've allowed her to notice. */
   app?: string;
+  /** For a while after a message about hurting themselves (care.ts): gentle, no jokes or games. */
+  gentle?: boolean;
   now: Date;
 };
 

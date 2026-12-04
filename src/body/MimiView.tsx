@@ -43,5 +43,5 @@ export function MimiView({ onStage, className, dragSpin = true, ...senses }: Pro
     };
   }, [dragSpin]);
 
-  return <div ref={host} className={className} aria-label="Mimi, a small stone robot" role="img" />;
+  return <div ref={host} className={className} aria-label="Mimi, a little white robot with a mauve visor" role="img" />;
 }

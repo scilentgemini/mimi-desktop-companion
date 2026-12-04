@@ -4,7 +4,7 @@ The **source code** in this repository is MIT-licensed (see [LICENSE](LICENSE)).
 herself** and the **Mauveine Tech brand** are not. Copyright © 2026 Mauveine Tech. All rights reserved.
 
 ## What's reserved
-- **Mimi as a character**: her name, look and personality, and the Mauveine Tech mascot.
+- **Mimi as a character**: her name, look and personality, as part of the Mauveine Tech family.
 - **Her 3D model**: `public/models/mimi.glb`, including its textures, rig, animations and expressions.
 - **Her voice and trained brain**: `corpus/chats.txt` (her lines) and `public/brain/mimi-chat.json` (her trained
   chat-brain).

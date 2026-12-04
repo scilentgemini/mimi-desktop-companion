@@ -10,6 +10,7 @@ import { CloudflareEngine, OllamaEngine, TinyEngine } from '../brain/engines';
 import { Memory, type Kept } from '../brain/memory';
 import { looksLikeKeeping, mustKeepFirst, quietPart } from '../brain/keeper';
 import { pacedLoop } from '../body/paced';
+import { CRISIS_LINE, GENTLE_MS, HELPLINE_URL, INSULT_STREAK_MS, QUIET_AFTER, QUIET_MS, hurtLine, inCrisis, insultLevel, looksLikeRefusal, maskSwears, safeReply } from '../brain/care';
 import { askedFor, askEveryTime, askLine, doingLine, permissionKey, quickCommand, resultLine, siteUrl, type Action } from '../brain/actions';
 import { answerClock } from '../brain/moments';
 import { goodMoment, pickTopic } from '../brain/initiative';
@@ -193,6 +194,9 @@ export function Companion() {
     screens: [] as Rect[], // every screen's work area, desktop coordinates
     crossing: 0, // when she asked main to move her to the screen she was carried or thrown onto
     petNoticeAt: 0, // petting tells her mind about it every few seconds, not on every stroke
+    gentleUntil: 0, // after a message about hurting yourself (care.ts): gentle, no jokes, games or chatter
+    insults: 0, // insults in a row (care.ts): the third and she goes quiet for a few minutes
+    lastInsult: 0,
   }).current;
   const [thoughts, setThoughts] = useState<Thought | null>(null); // "Show her thoughts" (tray), null = hidden
   const showThoughts = useRef(false);
@@ -307,6 +311,10 @@ export function Companion() {
   const foundRef = useRef(false);
   const foundTimer = useRef(0);
   const setFound = (f: FoundFile[] | null) => { foundRef.current = !!f; setFoundState(f); clearTimeout(foundTimer.current); };
+  // A message about hurting yourself: a "find a helpline" button under her answer until you move on.
+  const [helpline, setHelpline] = useState(false);
+  const helplineRef = useRef(false);
+  const showHelpline = (on: boolean) => { helplineRef.current = on; setHelpline(on); };
   // She asked "wanna play tag?" and is waiting for your answer. In a ref too, for sendText().
   const [inviting, setInviting] = useState(false);
   const inviteRef = useRef(false);
@@ -381,7 +389,7 @@ export function Companion() {
   const fadeLater = (text: string) => {
     clearTimeout(sayTimer.current);
     sayTimer.current = window.setTimeout(() => {
-      if (latest.current.chatOpen || pending.current || inviteRef.current || foundRef.current) return; // you opened the chat, or she's asking yes/no
+      if (latest.current.chatOpen || pending.current || inviteRef.current || foundRef.current || helplineRef.current) return; // you opened the chat, or she's asking yes/no
       setSaid('');
       setYouSaid('');
       herLine.current = '';
@@ -512,6 +520,42 @@ export function Companion() {
     else if (r.shown && how === 'open') say("that one's a program, so i showed you where it is instead.", { force: true });
   };
 
+  // --- Hard moments (care.ts) ---------------------------------------------------------------------------------
+  /**
+   * You said you might hurt yourself: her fixed, gentle answer with a helpline button, and for a while she's
+   * gentle (her brain is told so; no chatter, games or time-of-day lines). `fromReply`: her brain refused instead.
+   */
+  const careFor = async (id: number, message: string, fromReply = false) => {
+    s.gentleUntil = Date.now() + GENTLE_MS;
+    if (tag.playing) endGame();
+    if (inviteRef.current) setInvite(false);
+    stageRef.current?.express(null);
+    stageRef.current?.react('settle', true);
+    showHelpline(true);
+    if (fromReply) setReplying(false);
+    await answerDirectly(id, message, CRISIS_LINE);
+  };
+  const openHelpline = async () => {
+    const r = await desk.act({ type: 'open_website', target: 'findahelpline.com', url: HELPLINE_URL });
+    if (!r.ok) say(`hmm, ${r.error}. it's findahelpline.com`, { force: true, sticky: true });
+  };
+  /** Insulted: hurt but kind. She backs off a little; the third in a row and she's quiet for a few minutes. */
+  const hurtBy = async (id: number, message: string, level: 1 | 2) => {
+    const now = Date.now();
+    s.insults = now - s.lastInsult < INSULT_STREAK_MS ? s.insults + 1 : 1;
+    if (level === 2) s.insults = Math.max(s.insults, 2); // a hateful one skips the first "ouch"
+    s.lastInsult = now;
+    mimi.notice({ type: 'hurt' });
+    life.feel('hurt');
+    const n = s.insults;
+    await answerDirectly(id, message, hurtLine(n));
+    if (n >= QUIET_AFTER) {
+      s.quietUntil = Math.max(s.quietUntil, now + QUIET_MS);
+      s.insults = 0;
+      closeChat();
+    } else if (n >= 2) act.current.doActs([{ move: 'give_space' }]);
+  };
+
   /** Your answer to "want me to open …?": yes remembers it (no more asking for that app or site). */
   const confirm = async (yes: boolean, message: string | null = null) => {
     const p = pending.current;
@@ -549,6 +593,7 @@ export function Companion() {
       drives: thought.drives,
       doing: thought.action === 'busy' || thought.action === 'nap' ? undefined : ACTION_WORDS[thought.action],
       youBusy: s.focus > 0.45,
+      gentle: Date.now() < s.gentleUntil,
       app: appNote(s.app) || undefined,
       now: new Date(),
     };
@@ -592,8 +637,13 @@ export function Companion() {
     clearTimeout(sayTimer.current); // a new message: whatever was about to fade is replaced anyway
     const id = ++talkRef.current;
     // Ears + mood + body react at once, exactly like on the website; then her brain answers.
-    const h = mimi.hear(message);
-    mimi.notice({ type: 'heard', intent: h?.intent ?? 'other' }, h?.reaction, null);
+    // A hard message (care.ts) gets no cheerful ear-and-hop reaction first.
+    const crisis = inCrisis(message), rude = crisis ? 0 : insultLevel(message);
+    if (!crisis && !rude) {
+      const h = mimi.hear(message);
+      mimi.notice({ type: 'heard', intent: h?.intent ?? 'other' }, h?.reaction, null);
+      s.insults = 0; // a kind word in between: the count of insults in a row starts over
+    }
     life.feel('heard');
     setDraft('');
     setSaid('');
@@ -615,6 +665,10 @@ export function Companion() {
       if (/^(no|nope|nah|not now|later|maybe later|im busy|i'm busy)\b/i.test(message)) return answerDirectly(id, message, 'okay, maybe later!');
     }
     setFound(null); // a new message: the last list of files goes
+    showHelpline(false);
+    // Hard moments first, whatever brain is picked (care.ts): code answers, the same every time.
+    if (crisis) return careFor(id, message);
+    if (rude) return hurtBy(id, message, rude);
     // "find my resume pdf", "where's the logo file?": her file search, matched by code (files.ts fileRequest).
     const folder = folderRequest(message); // "open downloads", "open my mimi folder"
     if (folder) return openFolder(id, message, folder);
@@ -679,7 +733,7 @@ export function Companion() {
       state: innerState(),
       memory: memory.promptNote(),
       kept: keptItems.map((k) => k.said),
-      onText: (soFar: string) => { if (id === talkRef.current) setSaid(soFar); },
+      onText: (soFar: string) => { if (id === talkRef.current) setSaid(looksLikeRefusal(soFar) ? '…' : maskSwears(soFar)); }, // a refusal is replaced at the end
     };
     let reply: Reply;
     try {
@@ -706,7 +760,11 @@ export function Companion() {
       // If something was kept but the model only gestured (or said nothing), she confirms it herself: you should
       // never have to guess whether a reminder was really set.
       const confirmation = keptItems.map((k) => k.confirm).join(' ');
-      const text = (reply.text && reply.text !== '…' ? reply.text : confirmation) || (reply.acts.length ? '' : '…');
+      // Every brain's words go through care.ts: no swearing, no out-of-character refusals; one about self-harm
+      // becomes her crisis answer with the helpline button.
+      const safe = reply.text && reply.text !== '…' ? safeReply(reply.text) : null;
+      if (safe?.crisis) { mimi.setBusy('reply', false); return careFor(id, message, true); }
+      const text = (safe ? safe.text : confirmation) || (reply.acts.length ? '' : '…');
       if (!text) { // she only moved; nothing to say in the bubble
         setSaid('');
         return;
@@ -943,7 +1001,7 @@ export function Companion() {
     if (talker?.opener) {
       try {
         const r = await talker.opener({ topic: topic.topic, state: innerState(), memory: memory.promptNote(), history: history.current });
-        if (r.text && r.text !== '…') line = r.text;
+        if (r.text && r.text !== '…') { const safe = safeReply(r.text); if (!safe.crisis && !/^hmm, that's not/.test(safe.text)) line = safe.text; }
       } catch {
         // her model can't be reached: her fixed line is fine
       }
@@ -1304,18 +1362,18 @@ export function Companion() {
           now, idleSec: s.idle, focus: s.focus, asleep: mood.asleep, locked: s.locked,
           busy: l.chatOpen || l.replying || !!l.said, company: life.wants.drives.company,
           lastTalkAt: s.lastTalkAt, todayCount: s.started.day === today ? s.started.n : 0,
-          quiet: isQuietApp(s.app?.kind) || now < s.quietUntil,
+          quiet: isQuietApp(s.app?.kind) || now < s.quietUntil || now < s.gentleUntil,
         }, memory.dueFollowUps(now).length > 0);
         if (ok) act.current.startTalking();
         // Or maybe she'd rather play (play.ts wantsToPlay: lonely, lively, you're right there and not busy).
         else if (!tag.playing && wantsToPlay({
           now, idleSec: s.idle, focus: s.focus, energy: mood.mood.energy, company: life.wants.drives.company,
           asleep: mood.asleep, busy: l.chatOpen || l.replying || !!l.said || s.starting,
-          quiet: isQuietApp(s.app?.kind) || now < s.quietUntil || s.hidden, stayPut: s.settings.stayPut,
+          quiet: isQuietApp(s.app?.kind) || now < s.quietUntil || now < s.gentleUntil || s.hidden, stayPut: s.settings.stayPut,
         })) act.current.invite();
       }
       // Once a minute, while you're here: anything to say about the time of day?
-      if (n % 60 === 0 && s.idle < 60 && !mood.asleep && now >= s.quietUntil) {
+      if (n % 60 === 0 && s.idle < 60 && !mood.asleep && now >= s.quietUntil && now >= s.gentleUntil) {
         const line = onTheHour(now);
         if (line) act.current.say(line);
       }
@@ -1381,6 +1439,11 @@ export function Companion() {
           <div className="confirm">
             <button type="button" className="yes" onClick={(e) => { e.stopPropagation(); confirm(true); }}>yes</button>
             <button type="button" onClick={(e) => { e.stopPropagation(); confirm(false); }}>no</button>
+          </div>
+        )}
+        {helpline && !replying && (
+          <div className="confirm">
+            <button type="button" className="yes" onClick={(e) => { e.stopPropagation(); openHelpline(); }}>find a helpline</button>
           </div>
         )}
         {inviting && !confirming && !replying && (

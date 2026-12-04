@@ -67,13 +67,14 @@ export class Wants {
   }
 
   /** You did something to her (the same senses her mood gets). Attention is what company is really about. */
-  feel(sense: 'poked' | 'heard' | 'near' | 'dragged' | 'returned' | 'petted' | 'played') {
+  feel(sense: 'poked' | 'heard' | 'near' | 'dragged' | 'returned' | 'petted' | 'played' | 'hurt') {
     const d = this.drives;
     if (sense === 'heard') d.company = clamp(d.company - 0.35);
     if (sense === 'poked') d.company = clamp(d.company - 0.2);
     if (sense === 'near') d.company = clamp(d.company - 0.08);
     if (sense === 'petted') d.company = clamp(d.company - 0.3);
     if (sense === 'played') { d.company = clamp(d.company - 0.5); d.curiosity = clamp(d.curiosity - 0.2); } // she's flown all over
+    if (sense === 'hurt') d.space = clamp(d.space + 0.5); // she'd like a little distance
     if (sense === 'returned') d.company = clamp(d.company + 0.15); // oh, you're back: she wants to say hi
     if (sense === 'dragged') d.curiosity = clamp(d.curiosity - 0.15); // she's seen somewhere new, if not by choice
   }
