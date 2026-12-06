@@ -1,8 +1,10 @@
 // Mimi's hands: the few things she may DO on your computer. A fixed list on purpose: she can open an app or a
-// website, search the web, find your files (list them; you click to open one: files.ts), control music and volume,
+// website, search the web, find your files (list them; you click to open one: files.ts), control and identify music,
+// change the volume,
 // check the battery, and work the computer itself (lock, screen off, sleep, dark mode, empty the trash, quit an app,
-// show the desktop) or answer about it (free space, online, memory, CPU, OS/version and uptime). Never commands typed by you, messages or
-// payments, and she never reads, changes or deletes a file (emptying the trash is asked first, every time).
+// show the desktop) or answer about it (free space, online, memory, CPU, OS/version and uptime), or react to music.
+// Never commands typed by you, messages or payments, and she never reads, changes or deletes a file (emptying the
+// trash is asked first, every time).
 //
 // Two ways a message becomes an action, both checked against this list before anything runs:
 //   - quickCommand(): fixed phrases ("pause", "skip this song", "louder") handled by code: instant and always right.
@@ -14,7 +16,7 @@
 export const ACTION_TYPES = [
   'open_app', 'open_website', 'web_search', 'find_file',
   'play_pause', 'next_track', 'previous_track',
-  'volume_up', 'volume_down', 'mute', 'battery',
+  'volume_up', 'volume_down', 'mute', 'battery', 'music_reaction', 'now_playing',
   // The computer itself (electron/system.js): controls, then quick answers.
   'lock_screen', 'screen_off', 'sleep', 'dark_mode', 'light_mode', 'switch_theme', 'empty_trash', 'quit_app', 'show_desktop',
   'storage', 'disk_space', 'online', 'memory', 'cpu', 'os_info', 'uptime',
@@ -67,6 +69,8 @@ function systemCommand(m: string, please: string): Action | null {
     [/ (cpu|processor) (usage|load|use)| how busy is (my |the )?(cpu|processor|computer|mac|laptop|pc)| (whats|what is|who is|whos) (using|eating|hogging) (all )?(my |the )?(cpu|processor)| why is my (computer|mac|macbook|laptop|pc|fan) (so |being )?(slow|hot|loud|laggy|lagging)| (my )?(fans?|computer|mac|laptop) (is |are )?(so )?(loud|hot) /, 'cpu'],
     [/ (what|which) (operating )?system (am i (running|using|on)|is this|do i have)| (what|which) os( am i (running|using|on)| is this| do i have)?| what is (my )?(os|operating system)| what version (of )?(windows|macos|mac os|linux)| what version is my (computer|mac|macbook|laptop|pc) running/, 'os_info'],
     [/ how long has (my |the )?(computer|mac|macbook|laptop|pc|machine) been (on|running)| (computer|mac|macbook|laptop|pc|machine) uptime| how long since (my |the )?(computer|mac|macbook|laptop|pc|machine) (started|booted)/, 'uptime'],
+    [whole("(tell me )?(whats|what is)( currently)? playing( right now)?( (on|in) (youtube|spotify|music))?|(what|which) (song|track|music) is (playing( right now)?|this)|(what is the )?(song|track|music) title|name this (song|track)|identify (this )?(song|track)"), 'now_playing'],
+    [whole('(?:(dance|groove) (to|with) (the |my )?(music|song|track)|react to (the |my )?(music|song|track)|do a (little )?dance to (the |my )?(music|song|track))'), 'music_reaction'],
   ];
   for (const [re, type] of rules) if (re.test(m)) return { type };
   // "quit spotify", "close zoom": a running app, by the name you use (main finds it among open apps).
@@ -130,6 +134,31 @@ export function resultLine(a: Action, info: Info = {}): string {
         .map(([count, unit]) => `${count} ${unit}${count === 1 ? '' : 's'}`);
       return `your computer has been running for ${parts.length ? `${parts.slice(0, -1).join(', ')}${parts.length > 1 ? ' and ' : ''}${parts.at(-1)}` : 'less than a minute'}.`;
     }
+    case 'now_playing':
+    case 'music_reaction': {
+      const dancing = a.type === 'music_reaction';
+      const mediaText = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+      const title = mediaText(info.title);
+      const artist = mediaText(info.artist);
+      const details = title ? `${title}${artist ? ` by ${artist}` : ''}` : '';
+      const source = info.player === 'YouTube' ? 'on YouTube' : `in ${String(info.player)}`;
+      if (info.playing && info.player === 'YouTube') {
+        if (!dancing) return details ? `"${title}" is playing on YouTube.` : `something is playing on YouTube${info.titleUnavailable ? ", but i couldn't get the title" : ''}.`;
+        return details
+          ? `ooh, "${title}" is playing on YouTube! i can't hear the video, but it's dance time.`
+          : `ooh, YouTube's playing in your browser${info.titleUnavailable ? ", but i couldn't get the title" : ''}. i can't hear the video, but it's dance time.`;
+      }
+      if (info.playing) {
+        if (!dancing) return details ? `"${details}" is playing ${source}.` : `music is playing ${source}${info.titleUnavailable ? ", but i couldn't get the title" : ''}.`;
+        return details
+          ? `ooh, "${details}" is playing in ${String(info.player)}! i can't hear it, but it's dance time.`
+          : `ooh, music is playing in ${String(info.player)}${info.titleUnavailable ? ", but i couldn't get the title" : ''}. i can't hear it, but it's dance time.`;
+      }
+      if (info.player === 'YouTube') return "i found YouTube in your browser, but its video isn't playing right now.";
+      return info.player
+        ? `i can't hear it, but ${String(info.player)} isn't playing right now.`
+        : "i couldn't find Spotify, Music, or a YouTube tab to check.";
+    }
     default: return '';
   }
 }
@@ -176,6 +205,10 @@ export function askedFor(a: Action, message: string): boolean {
     case 'cpu': return says(/\b(cpu|processor|slow|busy|fans?|hot|loud|lag)/);
     case 'os_info': return says(/\b(os|operating system)\b|\bwhat version (of |is )?(windows|macos|mac os|linux|my computer|my mac|my laptop)|\bwhat version is my (computer|mac|macbook|laptop|pc) running/);
     case 'uptime': return says(/\buptime\b|\bhow long\b.*\b(computer|mac|macbook|laptop|pc|machine)\b|\b(computer|mac|macbook|laptop|pc|machine)\b.*\b(been on|running|booted|started)\b/);
+    case 'music_reaction': return says(/\b(dance|groove|react)\b/) && says(/\b(music|song|track)\b/) && !says(/\bdo you (dance|groove|react)\b/);
+    case 'now_playing':
+      return says(/\b(whats|what is)( currently)? playing\b/)
+        || (says(/\b(what|which|name|identify|tell me)\b/) && says(/\b(song|track|music|title|artist)\b/) && says(/\b(playing|current|right now|at the moment)\b/));
     case 'open_app': case 'open_website': {
       // The thing to open must be in what you said: "open figma" → figma. Its first word is enough ("youtube" for
       // "youtube.com", "visual" for "visual studio code").
@@ -240,6 +273,8 @@ export function doingLine(a: Action): string {
     case 'volume_up': return 'a bit louder!';
     case 'volume_down': return 'a bit quieter.';
     case 'mute': return 'done.';
+    case 'music_reaction': return '';
+    case 'now_playing': return '';
     case 'battery': return ''; // she answers with the number instead
     default: return ''; // the computer's controls: resultLine
   }

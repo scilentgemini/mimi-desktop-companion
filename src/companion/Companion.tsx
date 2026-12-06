@@ -441,8 +441,9 @@ export function Companion() {
   /** Do it (main checks it again), and say how it went. */
   const runAction = async (a: Action, url?: string) => {
     const r = await desk.act({ ...a, url });
-    stageRef.current?.react(r.ok ? 'nod' : 'look_around', true);
     const info = r.info && typeof r.info === 'object' ? (r.info as Record<string, unknown>) : {};
+    if (a.type === 'music_reaction' && r.ok && info.playing === true) stageRef.current?.dance();
+    else stageRef.current?.react(r.ok && a.type !== 'music_reaction' ? 'nod' : 'look_around', true);
     if (!r.ok) return info.notOpen ? `${a.target} isn't open.` : `hmm, ${r.error}.`;
     return resultLine(a, info) || doingLine(a) || 'done!';
   };

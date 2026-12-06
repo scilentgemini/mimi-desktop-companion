@@ -1,7 +1,7 @@
 // Mimi's body: plain three.js, framework-free. A COPY of mauveine.tech resources/js/mimi/stage.js (23 Oct 2026);
 // the site's original is untouched and still in use there. Added in this copy: dispose(), react(name, interrupt),
 // glow(), drowsy(), and for the desktop body: hitTest(), lookAt(), setFps(), setStyle() (3D or pixel art, see
-// pixel.js), the dragSpin option.
+// pixel.js), a short procedural dance, and the dragSpin option.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -250,11 +250,13 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     }
     // Asleep (the desktop body's mood says so, via sleep()): eyes shut, head tipped down, arms and ears hanging
     // (`rest` eases 0 → 1). Waking up: a blink, a stretch with both arms up and her head back, then wide eyes.
-    let resting = false, rest = 0, stretchT = -1;
+    let resting = false, rest = 0, stretchT = -1, danceT = -1;
     const STRETCH_S = 1.4;
+    const DANCE_S = 4.8;
     function sleep(on) {
         if (on === resting) return;
         resting = on;
+        if (on) danceT = -1;
         face?.sleepy(on);
         if (on) return;
         if (reduced) { face?.express('wide', 650); return; }
@@ -266,6 +268,13 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     for (const ev of wakeEvents) window.addEventListener(ev, wake, { passive: true });
 
     let current = null; // the one-shot clip playing now and its "finished" handler, so it can be interrupted
+
+    function dance() {
+        if (!mixer) return;
+        danceT = 0;
+        face?.express('happy', DANCE_S * 1000);
+        drawLoop?.wake();
+    }
 
     function react(name, interrupt = false) {
         if (!mixer || (busy && !interrupt)) return;
@@ -474,6 +483,10 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
         const dt = Math.min(timer.update().getDelta(), 0.1);
         for (const [b, q] of saved) b.quaternion.copy(q);
         mixer.update(dt);
+        if (danceT >= 0 && (danceT += dt) >= DANCE_S) danceT = -1;
+        const danceEnergy = danceT < 0 ? 0 : Math.sin(Math.PI * danceT / DANCE_S) * (reduced ? 0.35 : 1);
+        const danceBeat = danceT < 0 ? 0 : Math.sin(danceT * Math.PI * 2);
+        const danceSway = danceEnergy * danceBeat;
         face?.update(dt);
         attendTo();
 
@@ -492,10 +505,10 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
         drag.keep = reduced ? 0 : THREE.MathUtils.damp(drag.keep, -th * 0.9 * (1 - sm(1.2, 2.0, Math.abs(th))), 7, dt);
         const spinSpeed = reduced ? 0 : Math.abs(drag.bv);                            // turns per second
         drag.lift = THREE.MathUtils.damp(drag.lift, Math.min(1, spinSpeed) * 0.005, 4, dt);
-        pivot.rotation.y = (pose.spin + drag.spin) * Math.PI * 2;
-        pivot.rotation.z = pose.lean + (reduced ? 0 : THREE.MathUtils.clamp(-drag.bv * 0.04, -0.15, 0.15));
+        pivot.rotation.y = (pose.spin + drag.spin) * Math.PI * 2 + danceSway * 0.22;
+        pivot.rotation.z = pose.lean + (reduced ? 0 : THREE.MathUtils.clamp(-drag.bv * 0.04, -0.15, 0.15)) + danceSway * 0.12;
         pivot.rotation.x = pose.tip;
-        pivot.position.y = PIVOT_Y + pose.lift + drag.lift;
+        pivot.position.y = PIVOT_Y + pose.lift + drag.lift + danceEnergy * (0.002 + Math.max(0, danceBeat) * 0.004);
         // Her shadow. Bob (CSS px, + = down): it stays put, smaller and fainter at the top, bigger and darker
         // below. Air (held or flung): she's high above it, so it shrinks, fades and falls a little further below
         // her. Flight: it stretches along her path and lags a touch behind her.
@@ -531,8 +544,8 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
         const mq = model.getWorldQuaternion(new THREE.Quaternion());
         const hp = cl(look.pitch * SHARE.head, LIMITS.head.pitch);
         const tp = cl(look.pitch * SHARE.torso * 0.5, LIMITS.torso.pitch);
-        let hy = cl(look.yaw * SHARE.head, LIMITS.head.yaw);
-        let ty = cl(look.yaw * SHARE.torso, LIMITS.torso.yaw);
+        let hy = cl(look.yaw * SHARE.head, LIMITS.head.yaw) + danceSway * 0.1;
+        let ty = cl(look.yaw * SHARE.torso, LIMITS.torso.yaw) - danceSway * 0.05;
         // The visor is a curved screen with the eyes on it: seen from too far round the side, the far eye slides off
         // the edge and gets cut to a sliver. So when she looks at the cursor, her head and her scroll-journey turn
         // together never go more than MAX_FACING away from the camera (past that, the head turns back towards you).
@@ -551,7 +564,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
         const ey = cl(look.yaw + drag.keep - hy - ty, LIMITS.eyes.yaw) * eyeFade, ep = cl(look.pitch - hp - tp, LIMITS.eyes.pitch) * eyeFade;
         // Asleep her head hangs (+ pitch = down); the stretch throws it back. Added after the eyes on purpose: they
         // move with her head here instead of rolling to keep looking at the cursor.
-        const hpRest = hp + (rest * 16 - stretch * 12) * DEG, tpRest = tp + (rest * 5 - stretch * 6) * DEG;
+        const hpRest = hp + (rest * 16 - stretch * 12 - danceSway * 3) * DEG, tpRest = tp + (rest * 5 - stretch * 6 + danceSway * 2) * DEG;
         saved.clear();
         for (const [b, y, p, r] of [[bones.torso, ty, tpRest, 0], [bones.head, hy, hpRest, 0], [bones.eyes_look, ey, ep, 0]]) {
             if (!b) continue;
@@ -570,9 +583,10 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
             const t = timer.getElapsed();
             const alive = 1 - rest * 0.8;                           // asleep the little corrections almost stop
             const up = stretch * 1.9 - rest * 0.15;                // stretch: both arms up over her head; asleep: they hang in
+            const armBeat = danceT < 0 ? 0 : Math.sin(danceT * Math.PI * 2);
             const target = {                                       // plus tiny constant corrections: alive while hovering
-                L: { s: spread + tilt + up + 0.035 * alive * Math.sin(t * 1.7), b: back - stretch * 0.2 + 0.03 * alive * Math.sin(t * 1.1 + 1) },
-                R: { s: spread - tilt + up + 0.035 * alive * Math.sin(t * 1.5 + 2), b: back - stretch * 0.2 + 0.03 * alive * Math.sin(t * 1.3) },
+                L: { s: spread + tilt + up + 0.035 * alive * Math.sin(t * 1.7) + danceEnergy * (0.48 + armBeat * 0.2), b: back - stretch * 0.2 + 0.03 * alive * Math.sin(t * 1.1 + 1) + danceSway * 0.12 },
+                R: { s: spread - tilt + up + 0.035 * alive * Math.sin(t * 1.5 + 2) + danceEnergy * (0.48 - armBeat * 0.2), b: back - stretch * 0.2 + 0.03 * alive * Math.sin(t * 1.3) - danceSway * 0.12 },
             };
             const w = busy ? 0.25 : 1;                             // a wave or point clip leads; balance just colours it
             for (const side of ['L', 'R']) {
@@ -592,7 +606,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
             const sink = C(pose.bobVel / (BOB_PX * 2.1), -1, 1) * 0.5 + C(pose.vy / 700, -1, 1) * 0.5; // + = going down
             ears.v += ((sink * 0.16 - ears.a) * 60 - ears.v * 6) * dt;    // under-damped spring: a little flop
             ears.a += ears.v * dt;
-            const roll = C(ears.a, -0.25, 0.25) * (busy ? 0.3 : 1) + EAR_DROOP * rest; // an ear_wiggle clip leads; asleep they droop
+            const roll = C(ears.a, -0.25, 0.25) * (busy ? 0.3 : 1) + EAR_DROOP * rest + danceSway * 0.12; // an ear_wiggle clip leads; asleep they droop
             for (const [bone, sign] of [[bones.earL, 1], [bones.earR, -1]]) {
                 saved.set(bone, bone.quaternion.clone());
                 addModelRot(bone, mq, 0, 0, roll * sign);
@@ -673,7 +687,7 @@ export function createMimiStage(host, { reduced = false, onReady, floorShadow = 
     }
 
     return {
-        dispose, react, resize, setPose, floorSpot, setTravelling, think, attend, pointAt, setSleepAllowed, hitTest, lookAt, setFps, setLowPower,
+        dispose, react, dance, resize, setPose, floorSpot, setTravelling, think, attend, pointAt, setSleepAllowed, hitTest, lookAt, setFps, setLowPower,
         setStyle,
         /** Pixel mode: CSS pixels per art pixel, so a host can move her in whole art pixels. 0 in 3D. */
         pixelSize: () => artPx,

@@ -9,6 +9,8 @@ export interface MimiStage {
   dispose(): void;
   /** Play a one-shot clip (random friendly reaction when omitted). Ignored while another one plays, unless `interrupt`. */
   react(name?: Clip, interrupt?: boolean): void;
+  /** A short, procedural dance; reduced-motion mode keeps the movement subtle. */
+  dance(): void;
   resize(force?: boolean): void;
   /** think clip + pulsing eye glow while true */
   think(on: boolean): void;

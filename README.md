@@ -157,6 +157,8 @@ It's charming, but much less clever.
 | "find the invoice i made last week", "where's my logo file?", "find my photos from yesterday" | searches your home folder (names first, then words inside files) and lists up to 5 matches, newest first, with **open** and **show** (in its folder) |
 | "open downloads", "open my documents folder", "open my mimi folder" | opens it. Downloads, Documents, Desktop, Pictures, Videos and your home folder directly (Music and Photos need the word *folder*: "open music" is the app); any other folder by name, or a list to pick from if there are several |
 | "pause", "skip this song", "louder", "mute" | controls your music (Spotify or Music on a Mac) and volume |
+| "what's playing?", "what song is this?" | tells you the title from Spotify, Music, or YouTube in a supported browser on a Mac; Spotify/Music can also provide the artist |
+| "dance to my music" | checks Spotify or Music, or YouTube in Safari, Chrome, Brave, Edge or Chromium on a Mac; if something is playing, Mimi tells you the title (and artist where available) and does a short dance. She only reads this metadata when asked and never listens to audio |
 | "what can you do?", "help" | lists what she can do, from her real list of skills |
 | "how much battery do i have?" | tells you |
 | "lock my screen", "turn off the screen", "put my mac to sleep" | does it (sleep is asked first, every time). On a Mac, locking turns the screen off; she tells you if your Mac doesn't ask for the password right away |
@@ -222,12 +224,19 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   **Forget everything**. Her mood, wants, position and your settings live in the same folder:
   `~/Library/Application Support/Mimi` on a Mac, `%APPDATA%\Mimi` on Windows. Delete it to give her a fresh start.
 - **What she can do on your computer** is a fixed list: open apps and websites, search the web (DuckDuckGo), play,
-  pause or skip music, change the volume, check the battery, find your files, lock the screen, turn it off, put the
+  pause or skip music, check Spotify or Music playback or YouTube video playback and its title in Safari, Chrome,
+  Brave, Edge or Chromium on a Mac (to dance when you ask; she never listens to audio), change the volume,
+  check the battery, find your files, lock the screen, turn it off, put the
   computer to sleep, switch dark mode, empty the trash, quit an open app, hide your windows, and answer about free
-  space, the internet, memory, the processor, OS/version and uptime. OS/version, uptime and resource usage are read
-  locally only when you ask; resource answers include the names of the top three apps. Direct answers are assembled
-  on your computer, though they can remain in recent chat history and be sent with later messages if you use
-  Cloudflare. Nothing else: no changing files, no messages, no purchases, no commands. She asks before opening an app or website the first time, and before sleep or emptying the trash every
+  space, the internet, memory, the processor, OS/version and uptime. OS/version, uptime, resource usage and music
+  playback status are checked locally only when you ask. Resource answers include the names of the top three apps.
+  The music check reads the title and artist from Spotify/Music, or the video title from a supported YouTube browser
+  tab, only when you ask and only when playback is active. It never reads or records audio. Titles can remain in
+  recent chat history and may be sent with later messages if you use Cloudflare. YouTube checks need macOS
+  Automation permission for the browser and
+  "Allow JavaScript from Apple Events" enabled in its Developer settings. Direct
+  answers are assembled on your computer. Nothing else: no changing files, no messages, no purchases, no commands. She asks
+  before opening an app or website the first time, and before sleep or emptying the trash every
   time. On a Mac, dark mode and hiding windows need your OK for *System Events* once, and the trash for *Finder*
   (macOS asks). Every action is written to
   `actions.log` (Settings → Privacy & memory → Open action log).
@@ -267,6 +276,8 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   reached)" means no internet: she answers with her own brain until it's back.
 - **"skip" or "pause" doesn't work.** On a Mac she controls Spotify or the Music app; macOS asks once whether she may
   control it. If you said no, allow it in System Settings → Privacy & Security → Automation.
+- **Mimi can't check YouTube playback.** Allow Mimi to control your browser in System Settings → Privacy & Security
+  → Automation, and enable "Allow JavaScript from Apple Events" in the browser's Developer settings.
 - **She mishears words.** Make sure *Hearing* is *On this computer (Whisper)* (or *Cloudflare*, which is the most
   accurate); *Basic* is the listening model alone and gets more words wrong, especially with non-American accents.
 - **She doesn't hear me.** macOS asks once for the microphone; if you said no, allow it in System Settings →

@@ -1,6 +1,6 @@
 // Her controls for the computer itself, and quick answers about it: lock, screen off, sleep, dark/light mode, empty
-// the trash, quit an app, hide everything; free space, online, memory, CPU, OS/version and uptime. A fixed list (main's act() only calls
-// these by name), nothing typed by you reaches a command except an app's name, and only to find a running app.
+// the trash, quit an app, hide everything; free space, online, memory, CPU, OS/version, uptime and music details.
+// A fixed list (main's act() only calls these by name); no user text becomes a command.
 //
 // Sleep and emptying the trash are asked first by the page every time (src/brain/actions.ts askEveryTime).
 // Each one: macOS first (it's tested there), then Windows.
@@ -219,6 +219,104 @@ async function cpu(me) {
   return { ok: true, info: { busy, top: await topApps('cpu', me) } };
 }
 
+const YOUTUBE_BROWSERS = [
+  { app: 'Safari', process: 'Safari', label: 'Safari', safari: true },
+  { app: 'Google Chrome', process: 'Google Chrome', label: 'Chrome' },
+  { app: 'Brave Browser', process: 'Brave Browser', label: 'Brave' },
+  { app: 'Microsoft Edge', process: 'Microsoft Edge', label: 'Edge' },
+  { app: 'Chromium', process: 'Chromium', label: 'Chromium' },
+];
+const YOUTUBE_PLAYBACK_JS = `(() => {
+  if (location.hostname !== 'youtube.com' && !location.hostname.endsWith('.youtube.com')) return 'none';
+  const video = Array.from(document.querySelectorAll('video')).find(v => !v.paused && !v.ended && v.readyState >= 2);
+  if (!video) return 'paused';
+  const title = document.querySelector('h1.ytd-watch-metadata yt-formatted-string')?.textContent?.trim()
+    || document.querySelector('h1.ytd-watch-metadata')?.textContent?.trim()
+    || document.title.replace(/\\s+-\\s+YouTube\\s*$/i, '').trim();
+  return JSON.stringify({ title: title || null });
+})()`;
+
+function youtubeCheckScript(browser) {
+  const readState = browser.safari
+    ? `do JavaScript ${JSON.stringify(YOUTUBE_PLAYBACK_JS)} in browserTab`
+    : `execute browserTab javascript ${JSON.stringify(YOUTUBE_PLAYBACK_JS)}`;
+  return `set playbackResult to "none"
+set activeResult to false
+tell application "${browser.app}"
+  repeat with browserWindow in windows
+    repeat with browserTab in tabs of browserWindow
+      if activeResult is false then
+        set tabUrl to URL of browserTab
+        if tabUrl contains "youtube.com" then
+          set tabState to ${readState}
+          if tabState is "paused" then set playbackResult to "youtube"
+          if tabState is not "paused" and tabState is not "none" then
+            set playbackResult to tabState
+            set activeResult to true
+          end if
+        end if
+      end if
+    end repeat
+  end repeat
+end tell
+return playbackResult`;
+}
+
+async function youtubeStatus() {
+  let foundYoutube = false;
+  let blockedBrowser = null;
+  for (const browser of YOUTUBE_BROWSERS) {
+    if ((await run('/usr/bin/pgrep', ['-x', browser.process])).error) continue;
+    const r = await osa(youtubeCheckScript(browser));
+    if (r.error) {
+      blockedBrowser ??= browser;
+      continue;
+    }
+    if (r.out !== 'none' && r.out !== 'youtube') {
+      let title = '';
+      try {
+        const result = JSON.parse(r.out);
+        title = typeof result?.title === 'string' ? result.title.trim() : '';
+      } catch {
+        return { ok: false, error: `i couldn't read YouTube's title in ${browser.label}` };
+      }
+      return { ok: true, info: { playing: true, player: 'YouTube', ...(title ? { title } : { titleUnavailable: true }) } };
+    }
+    if (r.out === 'youtube') foundYoutube = true;
+  }
+  if (blockedBrowser) {
+    return {
+      ok: false,
+      error: `i couldn't check YouTube in ${blockedBrowser.label}. Allow Mimi to control ${blockedBrowser.label} in System Settings → Privacy & Security → Automation, and enable “Allow JavaScript from Apple Events” in its Developer settings`,
+    };
+  }
+  return { ok: true, info: { playing: false, player: foundYoutube ? 'YouTube' : null } };
+}
+
+async function musicStatus() {
+  if (!mac) return { ok: false, error: "i can only check Spotify, Music, or YouTube in a browser on a Mac for now" };
+  const open = [];
+  for (const player of ['Spotify', 'Music']) {
+    if ((await run('/usr/bin/pgrep', ['-x', player])).error) continue;
+    const r = await osa(`tell application "${player}" to get player state as text`);
+    if (r.error) return { ok: false, error: `i couldn't check ${player}'s playback status` };
+    const state = r.out.toLowerCase();
+    open.push({ player, playing: state === 'playing' });
+    if (state === 'playing') {
+      const metadata = await osa(`tell application "${player}" to return name of current track & (character id 30) & artist of current track`);
+      if (metadata.error) return { ok: true, info: { playing: true, player, titleUnavailable: true } };
+      const [title = '', artist = ''] = metadata.out.split('\x1e').map((part) => part.trim());
+      return {
+        ok: true,
+        info: { playing: true, player, ...(title ? { title } : { titleUnavailable: true }), ...(artist ? { artist } : {}) },
+      };
+    }
+  }
+  const youtube = await youtubeStatus();
+  if (!youtube.ok || youtube.info.playing || youtube.info.player) return youtube;
+  return { ok: true, info: { playing: false, player: open[0]?.player ?? null } };
+}
+
 async function osInfo() {
   if (mac) {
     const r = await run('/usr/bin/sw_vers', ['-productVersion']);
@@ -247,7 +345,7 @@ function uptime() {
 // --- The list main's act() calls -----------------------------------------------------------------------------
 
 export const SYSTEM_ACTIONS = ['lock_screen', 'screen_off', 'sleep', 'dark_mode', 'light_mode', 'switch_theme', 'empty_trash', 'trash_count',
-  'quit_app', 'show_desktop', 'disk_space', 'storage', 'online', 'memory', 'cpu', 'os_info', 'uptime'];
+  'quit_app', 'show_desktop', 'disk_space', 'storage', 'online', 'memory', 'cpu', 'os_info', 'uptime', 'music_reaction', 'now_playing'];
 
 /** `me`: her own app's name (never quit, hidden or counted); `restore`: bring her windows back (Windows). */
 export async function system(a, { me, keep, restore }) {
@@ -269,6 +367,7 @@ export async function system(a, { me, keep, restore }) {
     case 'cpu': return cpu(me);
     case 'os_info': return osInfo();
     case 'uptime': return uptime();
+    case 'music_reaction': case 'now_playing': return musicStatus();
   }
   return { ok: false, error: 'not something i can do' };
 }
