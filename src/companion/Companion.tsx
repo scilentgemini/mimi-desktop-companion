@@ -54,6 +54,20 @@ const AWAY_SEC = 5 * 60; // no input on the computer this long = you're away
 const TYPE_MS = 22; // per letter when she "types" an answer that arrived all at once (the local model's)
 const FORGET_CHAT_MS = 3 * 60_000; // a new conversation after this long without one
 const POS_KEY = 'mimi-desk-pos';
+const SILLY_LINE_CHANCE = 0.2;
+const SILLY_LINE_COOLDOWN_MS = 60_000;
+const PETTING_QUIPS = [
+  'my ears are doing their own little dance.',
+  "i could get used to this. don't tell anyone.",
+  'okay, that was a five-star head pat.',
+  'i am very busy enjoying this.',
+];
+const POKE_QUIPS = [
+  'boop received. returning one tiny boop.',
+  "you found my boop button. it's me.",
+  'i shall pretend that was an official inspection.',
+  'one click, one very important hello.',
+];
 
 // How often she's drawn. A 120 Hz screen redrawing a hovering robot all day was her biggest battery cost (~37% of a
 // CPU core), so she only gets every frame when something moves fast. Tune freely: these are frames per second.
@@ -220,6 +234,7 @@ export function Companion() {
     screens: [] as Rect[], // every screen's work area, desktop coordinates
     crossing: 0, // when she asked main to move her to the screen she was carried or thrown onto
     petNoticeAt: 0, // petting tells her mind about it every few seconds, not on every stroke
+    sillyAt: 0, // petting and poke quips share a cooldown
     gentleUntil: 0, // after a message about hurting yourself (care.ts): gentle, no jokes, games or chatter
     insults: 0, // insults in a row (care.ts): the third and she goes quiet for a few minutes
     lastInsult: 0,
@@ -609,6 +624,18 @@ export function Companion() {
   /** "Quiet for 1 hour" is on: no starting conversations, no wandering or flying over. Your reminders still show. */
   const quiet = () => Date.now() < s.quietUntil;
 
+  // Keep the fun mostly physical; rare quips only appear when no conversation or other prompt needs the bubble.
+  const maybeSillyLine = (lines: string[]) => {
+    const now = Date.now();
+    if (now - s.sillyAt < SILLY_LINE_COOLDOWN_MS || Math.random() >= SILLY_LINE_CHANCE
+      || quiet() || now < s.gentleUntil || s.hidden || s.locked || isQuietApp(s.app?.kind)
+      || chatOpen || replying || !!said || !!herLine.current || s.starting
+      || welcomingRef.current || !!offerRef.current || !!pending.current || inviteRef.current
+      || foundRef.current || helplineRef.current || now - s.lastTalkAt < 12_000) return;
+    s.sillyAt = now;
+    say(pick(lines), { ms: 4600 });
+  };
+
   /** Her current inner state, for her brain. */
   const innerState = () => {
     const mood = mimi.moodView;
@@ -934,6 +961,7 @@ export function Companion() {
       if (Math.random() < 0.2) st.react('ear_wiggle');
     }
     if (e === 'start' || Math.random() < 0.5) floatHearts(flight.x, flight.y - s.size * 0.4, st.pixelSize(), e === 'start' ? 2 : 1);
+    if (e === 'start') maybeSillyLine(PETTING_QUIPS);
   };
 
   // --- Screens ---------------------------------------------------------------------------------------------------
@@ -1152,7 +1180,10 @@ export function Companion() {
       mimi.notice({ type: 'poked' });
       life.feel('poked');
       if (chatOpen) closeChat();
-      else openChat();
+      else {
+        maybeSillyLine(POKE_QUIPS);
+        openChat();
+      }
     }
   };
 
