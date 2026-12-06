@@ -15,10 +15,10 @@ const HELP: Record<ActionType, string> = {
   quit_app: 'quit apps',
   show_desktop: 'show the desktop',
   battery: 'battery', disk_space: 'space', storage: 'space',
-  online: 'internet', memory: 'memory', cpu: 'cpu',
+  online: 'internet', memory: 'memory', cpu: 'cpu', os_info: 'system info', uptime: 'system info',
 };
 // Answers to questions (said as "tell you about …"); the rest are things she does.
-const TELLS: ActionType[] = ['battery', 'disk_space', 'storage', 'online', 'memory', 'cpu'];
+const TELLS: ActionType[] = ['battery', 'disk_space', 'storage', 'online', 'memory', 'cpu', 'os_info', 'uptime'];
 
 const list = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
 

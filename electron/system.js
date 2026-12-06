@@ -1,5 +1,5 @@
 // Her controls for the computer itself, and quick answers about it: lock, screen off, sleep, dark/light mode, empty
-// the trash, quit an app, hide everything; free space, online, memory, CPU. A fixed list (main's act() only calls
+// the trash, quit an app, hide everything; free space, online, memory, CPU, OS/version and uptime. A fixed list (main's act() only calls
 // these by name), nothing typed by you reaches a command except an app's name, and only to find a running app.
 //
 // Sleep and emptying the trash are asked first by the page every time (src/brain/actions.ts askEveryTime).
@@ -8,7 +8,7 @@ import { net, nativeTheme, shell } from 'electron';
 import { execFile } from 'node:child_process';
 import { promises as dns } from 'node:dns';
 import { statfs } from 'node:fs/promises';
-import { cpus, homedir, totalmem, freemem } from 'node:os';
+import { cpus, freemem, homedir, platform, release, totalmem, type as osType, uptime as systemUptime } from 'node:os';
 
 const mac = process.platform === 'darwin', win32 = process.platform === 'win32';
 const run = (file, args, ms = 8000) => new Promise((res) => execFile(file, args, { timeout: ms, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
@@ -170,9 +170,11 @@ async function online() {
 }
 
 /** Top apps by a column of `ps`, helpers added to their app ("Google Chrome Helper (Renderer)" → Google Chrome). */
-async function topApp(by, me) {
+async function topApps(by, me) {
+  const label = by === 'mem' ? 'memory' : 'CPU';
   if (mac) {
     const r = await run('/bin/ps', ['-Aco', `${by === 'cpu' ? '%cpu' : 'rss'}=,comm=`]);
+    if (r.error) throw new Error(`couldn't check which apps use the most ${label}`);
     const sum = new Map();
     for (const line of (r.out ?? '').split('\n')) {
       const m = line.trim().match(/^([\d.]+)\s+(.+)$/);
@@ -181,16 +183,20 @@ async function topApp(by, me) {
       if (!name || name.toLowerCase() === me.toLowerCase() || /^(kernel_task|WindowServer|launchd|mds.*|ps)$/.test(name)) continue;
       sum.set(name, (sum.get(name) ?? 0) + Number(m[1]));
     }
-    const [name, v] = [...sum].sort((a, b) => b[1] - a[1])[0] ?? [];
-    return name ? { name, value: by === 'cpu' ? v / cpus().length : v * 1024 } : null; // ps %cpu is per core
+    return [...sum]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([name, value]) => ({ name, value: by === 'cpu' ? value / cpus().length : value * 1024 })); // ps %cpu is per core
   }
   if (win32) {
-    const col = by === 'cpu' ? 'CPU' : 'WorkingSet64';
-    const r = await ps(`Get-Process | ? { $_.ProcessName -notin @('Idle','System','Memory Compression',${psString(me)}) } | Group-Object ProcessName | % { [pscustomobject]@{ n = $_.Name; v = ($_.Group | Measure-Object ${col} -Sum).Sum } } | Sort-Object v -Descending | Select -First 1 | % { $_.n + [char]9 + $_.v }`);
-    const [name, v] = (r.out ?? '').split('\t');
-    return name ? { name, value: Number(v) || 0 } : null;
+    const script = by === 'mem'
+      ? `$rows = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -ne ${psString(me)} } | Group-Object ProcessName | ForEach-Object { [pscustomobject]@{ name = $_.Name; value = [double](($_.Group | Measure-Object WorkingSet64 -Sum).Sum) } } | Sort-Object value -Descending | Select-Object -First 3); ConvertTo-Json -InputObject $rows -Compress`
+      : `$prior = @{}; $watch = [Diagnostics.Stopwatch]::StartNew(); Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -ne ${psString(me)} -and $null -ne $_.CPU } | ForEach-Object { $prior[$_.Id] = [pscustomobject]@{ name = $_.ProcessName; cpu = [double]$_.CPU } }; Start-Sleep -Milliseconds 500; $watch.Stop(); $elapsed = [Math]::Max(0.001, $watch.Elapsed.TotalSeconds); $cores = [Environment]::ProcessorCount; $totals = @{}; Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -ne ${psString(me)} -and $null -ne $_.CPU } | ForEach-Object { $old = $prior[$_.Id]; if ($old) { $delta = [Math]::Max(0, ([double]$_.CPU) - $old.cpu); $totals[$_.ProcessName] = [double]($totals[$_.ProcessName]) + ($delta / $elapsed / $cores * 100) } }; $rows = @($totals.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 3 | ForEach-Object { [pscustomobject]@{ name = $_.Key; value = [double]$_.Value } }); ConvertTo-Json -InputObject $rows -Compress`;
+    const r = await ps(script, by === 'cpu' ? 8000 : undefined);
+    if (r.error) throw new Error(`couldn't check which apps use the most ${label}`);
+    return JSON.parse(r.out || '[]');
   }
-  return null;
+  return [];
 }
 
 async function memory(me) {
@@ -200,7 +206,7 @@ async function memory(me) {
     const pct = (await run('/usr/bin/memory_pressure', ['-Q'])).out?.match(/free percentage:\s*(\d+)%/)?.[1];
     if (pct) freePct = Number(pct);
   }
-  return { ok: true, info: { freePct, total: totalmem(), top: await topApp('mem', me) } };
+  return { ok: true, info: { freePct, total: totalmem(), top: await topApps('mem', me) } };
 }
 
 /** How busy the processor is over half a second, and who's keeping it busy. */
@@ -210,13 +216,38 @@ async function cpu(me) {
   await new Promise((r) => setTimeout(r, 500));
   const b = take();
   const busy = Math.round(100 * (1 - (b.idle - a.idle) / Math.max(1, b.all - a.all)));
-  return { ok: true, info: { busy, top: await topApp('cpu', me) } };
+  return { ok: true, info: { busy, top: await topApps('cpu', me) } };
+}
+
+async function osInfo() {
+  if (mac) {
+    const r = await run('/usr/bin/sw_vers', ['-productVersion']);
+    if (r.error || !r.out) return { ok: false, error: "i couldn't check the macOS version" };
+    return { ok: true, info: { name: 'macOS', version: r.out } };
+  }
+  if (win32) {
+    const r = await ps(`$os = Get-CimInstance Win32_OperatingSystem; [pscustomobject]@{ name = $os.Caption; build = $os.BuildNumber } | ConvertTo-Json -Compress`);
+    if (r.error) return { ok: false, error: "i couldn't check the Windows version" };
+    try {
+      const { name, build } = JSON.parse(r.out);
+      if (!name) throw new Error('missing Windows name');
+      return { ok: true, info: { name, build } };
+    } catch {
+      return { ok: false, error: "i couldn't read the Windows version" };
+    }
+  }
+  const name = platform() === 'linux' ? 'Linux' : osType();
+  return { ok: true, info: { name, version: release() } };
+}
+
+function uptime() {
+  return { ok: true, info: { seconds: systemUptime() } };
 }
 
 // --- The list main's act() calls -----------------------------------------------------------------------------
 
 export const SYSTEM_ACTIONS = ['lock_screen', 'screen_off', 'sleep', 'dark_mode', 'light_mode', 'switch_theme', 'empty_trash', 'trash_count',
-  'quit_app', 'show_desktop', 'disk_space', 'storage', 'online', 'memory', 'cpu'];
+  'quit_app', 'show_desktop', 'disk_space', 'storage', 'online', 'memory', 'cpu', 'os_info', 'uptime'];
 
 /** `me`: her own app's name (never quit, hidden or counted); `restore`: bring her windows back (Windows). */
 export async function system(a, { me, keep, restore }) {
@@ -236,6 +267,8 @@ export async function system(a, { me, keep, restore }) {
     case 'online': return online();
     case 'memory': return memory(me);
     case 'cpu': return cpu(me);
+    case 'os_info': return osInfo();
+    case 'uptime': return uptime();
   }
   return { ok: false, error: 'not something i can do' };
 }

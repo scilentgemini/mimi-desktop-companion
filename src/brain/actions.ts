@@ -1,7 +1,7 @@
 // Mimi's hands: the few things she may DO on your computer. A fixed list on purpose: she can open an app or a
 // website, search the web, find your files (list them; you click to open one: files.ts), control music and volume,
 // check the battery, and work the computer itself (lock, screen off, sleep, dark mode, empty the trash, quit an app,
-// show the desktop) or answer about it (free space, online, memory, CPU). Never commands typed by you, messages or
+// show the desktop) or answer about it (free space, online, memory, CPU, OS/version and uptime). Never commands typed by you, messages or
 // payments, and she never reads, changes or deletes a file (emptying the trash is asked first, every time).
 //
 // Two ways a message becomes an action, both checked against this list before anything runs:
@@ -17,7 +17,7 @@ export const ACTION_TYPES = [
   'volume_up', 'volume_down', 'mute', 'battery',
   // The computer itself (electron/system.js): controls, then quick answers.
   'lock_screen', 'screen_off', 'sleep', 'dark_mode', 'light_mode', 'switch_theme', 'empty_trash', 'quit_app', 'show_desktop',
-  'storage', 'disk_space', 'online', 'memory', 'cpu',
+  'storage', 'disk_space', 'online', 'memory', 'cpu', 'os_info', 'uptime',
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 export type Action = { type: ActionType; target?: string };
@@ -65,6 +65,8 @@ function systemCommand(m: string, please: string): Action | null {
     [/ am i (online|offline|connected)| (is|s) (the |my )?(internet|wifi|wi fi|network|connection) (working|down|up|ok|okay|on|off|out)| (do i have|is there|have i got) (the )?(internet|a connection|wifi|wi fi|signal)| (internet|wifi|wi fi) (check|status) | whats my connection/, 'online'],
     [/ how much (memory|ram)| (memory|ram) (usage|left|free|use|pressure)| (whats|what is|who is|whos) (using|eating|hogging) (all )?(my |the )?(memory|ram)| is my (memory|ram) full/, 'memory'],
     [/ (cpu|processor) (usage|load|use)| how busy is (my |the )?(cpu|processor|computer|mac|laptop|pc)| (whats|what is|who is|whos) (using|eating|hogging) (all )?(my |the )?(cpu|processor)| why is my (computer|mac|macbook|laptop|pc|fan) (so |being )?(slow|hot|loud|laggy|lagging)| (my )?(fans?|computer|mac|laptop) (is |are )?(so )?(loud|hot) /, 'cpu'],
+    [/ (what|which) (operating )?system (am i (running|using|on)|is this|do i have)| (what|which) os( am i (running|using|on)| is this| do i have)?| what is (my )?(os|operating system)| what version (of )?(windows|macos|mac os|linux)| what version is my (computer|mac|macbook|laptop|pc) running/, 'os_info'],
+    [/ how long has (my |the )?(computer|mac|macbook|laptop|pc|machine) been (on|running)| (computer|mac|macbook|laptop|pc|machine) uptime| how long since (my |the )?(computer|mac|macbook|laptop|pc|machine) (started|booted)/, 'uptime'],
   ];
   for (const [re, type] of rules) if (re.test(m)) return { type };
   // "quit spotify", "close zoom": a running app, by the name you use (main finds it among open apps).
@@ -77,7 +79,7 @@ function systemCommand(m: string, please: string): Action | null {
 export const askEveryTime = (a: Action) => a.type === 'sleep' || a.type === 'empty_trash';
 
 const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0)} GB` : `${Math.round(bytes / 1e6)} MB`);
-type Info = Record<string, unknown> & { top?: { name: string; value: number } | null };
+type Info = Record<string, unknown> & { top?: { name: string; value: number }[] };
 
 /** What she says after one of the computer's controls or answers, from what main found out. '' = use doingLine. */
 export function resultLine(a: Action, info: Info = {}): string {
@@ -104,16 +106,44 @@ export function resultLine(a: Action, info: Info = {}): string {
       return `yep, you're online${info.via === 'wifi' ? ' over wi-fi' : info.via === 'cable' ? ' over a cable' : info.via === 'phone' ? " through your phone" : ''}!`;
     case 'memory': {
       const pct = Number(info.freePct);
-      const top = info.top && info.top.value > 0 ? ` ${info.top.name} uses the most (${size(info.top.value)}).` : '';
+      const top = resourceUsers(info.top, 'memory');
       return `${pct}% of your memory is free.${top}${pct < 15 ? ' closing a few apps would help.' : ''}`;
     }
     case 'cpu': {
       const busy = Number(info.busy);
-      const top = info.top && info.top.value >= 5 ? ` ${info.top.name} is the busiest.` : '';
+      const top = resourceUsers(info.top, 'cpu');
       return `your processor is ${busy}% busy.${top}${busy < 15 ? " it's taking it easy." : ''}`;
+    }
+    case 'os_info':
+      return info.build
+        ? `you're running ${String(info.name)} (build ${String(info.build)}).`
+        : info.version ? `you're running ${String(info.name)} ${String(info.version)}.` : `you're running ${String(info.name)}.`;
+    case 'uptime': {
+      let seconds = Math.max(0, Math.floor(Number(info.seconds) || 0));
+      const days = Math.floor(seconds / 86400); seconds %= 86400;
+      const hours = Math.floor(seconds / 3600); seconds %= 3600;
+      const minutes = Math.floor(seconds / 60);
+      const units: [number, string][] = [[days, 'day'], [hours, 'hour'], [minutes, 'minute']];
+      const parts = units
+        .filter(([count]) => count > 0)
+        .slice(0, 2)
+        .map(([count, unit]) => `${count} ${unit}${count === 1 ? '' : 's'}`);
+      return `your computer has been running for ${parts.length ? `${parts.slice(0, -1).join(', ')}${parts.length > 1 ? ' and ' : ''}${parts.at(-1)}` : 'less than a minute'}.`;
     }
     default: return '';
   }
+}
+
+function resourceUsers(raw: unknown, kind: 'memory' | 'cpu'): string {
+  if (!Array.isArray(raw)) return '';
+  const users = raw
+    .filter((item): item is { name: string; value: number } =>
+      !!item && typeof item.name === 'string' && typeof item.value === 'number' && Number.isFinite(item.value) && item.value > 0)
+    .slice(0, 3)
+    .map(({ name, value }) => `${name} (${kind === 'memory' ? size(Number(value)) : `${Number(value).toFixed(1)}%`})`);
+  if (!users.length) return '';
+  const list = users.length < 2 ? users[0] : `${users.slice(0, -1).join(', ')} and ${users.at(-1)}`;
+  return ` top ${kind === 'memory' ? 'memory users' : 'CPU users'}: ${list}.`;
 }
 
 /**
@@ -144,6 +174,8 @@ export function askedFor(a: Action, message: string): boolean {
     case 'online': return says(/\b(online|offline|internet|wi-?fi|connected|connection|network)\b/);
     case 'memory': return says(/\b(memory|ram)\b/);
     case 'cpu': return says(/\b(cpu|processor|slow|busy|fans?|hot|loud|lag)/);
+    case 'os_info': return says(/\b(os|operating system)\b|\bwhat version (of |is )?(windows|macos|mac os|linux|my computer|my mac|my laptop)|\bwhat version is my (computer|mac|macbook|laptop|pc) running/);
+    case 'uptime': return says(/\buptime\b|\bhow long\b.*\b(computer|mac|macbook|laptop|pc|machine)\b|\b(computer|mac|macbook|laptop|pc|machine)\b.*\b(been on|running|booted|started)\b/);
     case 'open_app': case 'open_website': {
       // The thing to open must be in what you said: "open figma" → figma. Its first word is enough ("youtube" for
       // "youtube.com", "visual" for "visual studio code").
