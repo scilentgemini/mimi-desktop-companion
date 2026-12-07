@@ -658,7 +658,7 @@ export function Companion() {
       const focused = await desk.focusAppWindow(saved[0].id);
       if (id !== talkRef.current) return;
       if (!focused.ok) return answerDirectly(id, message, `hmm, ${focused.error}.`);
-      if (focused.windowSelected === false) return answerDirectly(id, message, 'i brought the app forward, but macOS did not confirm the exact saved window. Check Accessibility permission in System Settings → Privacy & Security.');
+      if (focused.windowSelected === false) return answerDirectly(id, message, `i brought the app forward, but macOS could not select the exact saved window: ${focused.error ?? 'check Accessibility permission in System Settings → Privacy & Security'}.`);
       stageRef.current?.react('nod', true);
       return answerDirectly(id, message, `ready! i've brought your saved work window forward. let's work on step ${match.index + 1}: ${match.step.text}`);
     }
@@ -678,7 +678,7 @@ export function Companion() {
     const focused = await desk.focusAppWindow(choice.id);
     if (id !== talkRef.current) return;
     if (!focused.ok) return answerDirectly(id, null, `hmm, ${focused.error ?? "i couldn't switch to that window"}.`);
-    if (focused.windowSelected === false) return answerDirectly(id, null, 'i brought the app forward, but macOS did not confirm the exact selected window. Check Accessibility permission in System Settings → Privacy & Security.');
+    if (focused.windowSelected === false) return answerDirectly(id, null, `i brought the app forward, but macOS could not select the exact window: ${focused.error ?? 'check Accessibility permission in System Settings → Privacy & Security'}.`);
     if (!memory.setWorkspace(prompt.questId, choice)) {
       return answerDirectly(id, null, "i switched to that window, but i couldn't save it because this quest is no longer available.");
     }
@@ -719,7 +719,7 @@ export function Companion() {
         const focused = await desk.focusAppWindow(window.id);
         if (id !== talkRef.current) return '';
         if (!focused.ok) return `hmm, ${focused.error ?? "i couldn't switch to that window"}.`;
-        if (focused.windowSelected === false) return 'i brought the app forward, but macOS did not confirm the exact window.';
+        if (focused.windowSelected === false) return `i brought the app forward, but macOS could not select the exact window: ${focused.error ?? 'check Accessibility permission in System Settings → Privacy & Security'}.`;
         stageRef.current?.react('nod', true);
         return 'switched to the matching open window.';
       }

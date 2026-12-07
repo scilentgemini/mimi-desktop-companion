@@ -164,10 +164,37 @@ export async function focusAppWindow(target) {
     : matches.length === 1 ? matches[0] : undefined;
   if (!window) return { ok: false, error: 'i can no longer identify that window uniquely; choose it again.' };
   if (mac) {
-    const r = await osa(`tell application "System Events"\nset targetProcess to first application process whose unix id is ${window.handle}\nset frontmost of targetProcess to true\ntry\nset index of window ${window.index} of targetProcess to 1\nreturn "window"\non error\nreturn "app"\nend try\nend tell`);
-    return r.error
-      ? { ok: false, error: "macOS didn't allow Mimi to activate this app. Check System Settings → Privacy & Security → Accessibility." }
-      : { ok: true, windowSelected: r.out === 'window' };
+    const r = await osa(`tell application "System Events"
+try
+  set targetProcess to first application process whose unix id is ${window.handle}
+  set targetWindowTitle to name of window ${window.index} of targetProcess
+on error errMsg number errNum
+  return "activation-error|" & errNum & "|" & errMsg
+end try
+try
+  perform action "AXRaise" of window ${window.index} of targetProcess
+  set frontmost of targetProcess to true
+  delay 0.1
+  if frontmost of targetProcess and name of window 1 of targetProcess is targetWindowTitle then return "window"
+  return "window-error|not-confirmed|The requested window did not become the app's front window"
+on error errMsg number errNum
+  return "window-error|" & errNum & "|" & errMsg
+end try
+end tell`);
+    const failure = r.out.match(/^(activation|window)-error\|([^|]+)\|([\s\S]*)$/);
+    if (failure) {
+      const code = /^-?\d+$/.test(failure[2]) ? ` (AppleScript error ${failure[2]})` : '';
+      const detail = `${failure[3].replace(/\s+/g, ' ').slice(0, 240)}${code}`;
+      if (failure[1] === 'activation') return { ok: false, error: `macOS couldn't activate this app: ${detail}` };
+      return failure[2] === 'not-confirmed'
+        ? { ok: true, windowSelected: false, error: detail }
+        : { ok: false, error: `macOS couldn't raise the selected window: ${detail}` };
+    }
+    if (r.error) {
+      const detail = r.err.replace(/\s+/g, ' ').slice(0, 240) || r.error.code || 'unknown AppleScript error';
+      return { ok: false, error: `macOS couldn't activate this app: ${detail}` };
+    }
+    return { ok: true, windowSelected: r.out === 'window' };
   }
   if (win32) {
     const r = await ps(`${WINDOWS_API}\n[MimiWindows]::Focus([long]${window.handle})`, 8000);
