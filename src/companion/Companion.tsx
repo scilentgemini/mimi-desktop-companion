@@ -52,6 +52,7 @@ function wavBase64(audio: Float32Array): string {
 // Size, speed, impulsiveness and reply style come from her Settings window: see settings.ts.
 const AWAY_SEC = 5 * 60; // no input on the computer this long = you're away
 const TYPE_MS = 22; // per letter when she "types" an answer that arrived all at once (the local model's)
+const CHAT_IDLE_CLOSE_MS = 10_000;
 const FORGET_CHAT_MS = 3 * 60_000; // a new conversation after this long without one
 const POS_KEY = 'mimi-desk-pos';
 const SILLY_LINE_CHANCE = 0.2;
@@ -289,6 +290,7 @@ export function Companion() {
   const lastChatAt = useRef(0);
   const talkRef = useRef(0);
   const sayTimer = useRef(0);
+  const chatCloseTimer = useRef(0);
   const [brainNote, setBrainNote] = useState(''); // which brain answered, when it's not the one you picked
   // What she remembers about you (src/brain/memory.ts), loaded from memory.json; saved after every change.
   const memory = useMemo(() => new Memory(null), []);
@@ -362,6 +364,7 @@ export function Companion() {
   };
   /** Tap to talk (shortcut, tray, the mic button): one sentence. */
   const listen = async () => {
+    clearTimeout(chatCloseTimer.current);
     window.speechSynthesis?.cancel();
     if (!(await earsAllowed())) return;
     warmHearing();
@@ -501,6 +504,26 @@ export function Companion() {
     }, 4000 + text.length * 60);
   };
 
+    const closeChat = (giveBack = true) => {
+      clearTimeout(chatCloseTimer.current);
+      clearTimeout(sayTimer.current);
+      setChatOpen(false);
+      setDraft('');
+      setYouSaid('');
+      if (giveBack) desk.release();
+    };
+
+    const scheduleChatClose = () => {
+      clearTimeout(chatCloseTimer.current);
+      chatCloseTimer.current = window.setTimeout(() => {
+        const l = latest.current;
+        if (!l.chatOpen || l.draft.trim() || l.replying
+          || pending.current || inviteRef.current || questOfferRef.current || pendingPlanRef.current
+          || foundRef.current || workWindowsRef.current || helplineRef.current) return;
+        closeChat();
+      }, CHAT_IDLE_CLOSE_MS);
+    };
+
   const answerDirectly = async (id: number, message: string | null, text: string, typewrite = true) => {
     speak(text);
     if (typewrite) {
@@ -519,6 +542,7 @@ export function Companion() {
     lastChatAt.current = Date.now();
     setReplying(false);
     mimi.setBusy('reply', false);
+    if (latest.current.chatOpen) scheduleChatClose();
   };
 
   const saveQuest = (id: number, plan: Pick<ProjectPlan, 'title' | 'steps'> & Partial<Pick<ProjectPlan, 'outline'>>, message: string | null) => {
@@ -927,10 +951,11 @@ export function Companion() {
   };
 
   const openChat = () => {
+    clearTimeout(chatCloseTimer.current);
     clearTimeout(sayTimer.current);
     if (Date.now() - lastChatAt.current > FORGET_CHAT_MS) {
       history.current = [];
-      setSaid('');
+      setYouSaid('');
     }
     // Answering something she said by herself: it becomes part of the conversation.
     if (herLine.current) {
@@ -941,15 +966,9 @@ export function Companion() {
     lastChatAt.current = Date.now();
     s.lastTalkAt = Date.now();
     setChatOpen(true);
+    scheduleChatClose();
     desk.focus(); // take the keyboard (she's otherwise a window that never has focus)
     setTimeout(() => inputRef.current?.focus(), 60);
-  };
-
-  const closeChat = (giveBack = true) => {
-    setChatOpen(false);
-    setDraft('');
-    if (!replying) sayTimer.current = window.setTimeout(() => { setSaid(''); setYouSaid(''); }, 2500);
-    if (giveBack) desk.release(); // keyboard back to the app you were in
   };
 
   const send = (e: FormEvent) => {
@@ -961,6 +980,7 @@ export function Companion() {
   const sendText = async (message: string, spoken = false) => {
     if (!message || replying) return;
     setYouSaid(spoken ? message : '');
+    clearTimeout(chatCloseTimer.current);
     clearTimeout(sayTimer.current); // a new message: whatever was about to fade is replaced anyway
     const id = ++talkRef.current;
     // Ears + mood + body react at once, exactly like on the website; then her brain answers.
@@ -1184,7 +1204,10 @@ export function Companion() {
     } catch {
       if (id === talkRef.current) setSaid('…my brain is still waking up. try again in a moment?');
     } finally {
-      if (id === talkRef.current) setReplying(false);
+      if (id === talkRef.current) {
+        setReplying(false);
+        if (latest.current.chatOpen) scheduleChatClose();
+      }
       mimi.setBusy('reply', false);
     }
   };
@@ -1481,8 +1504,8 @@ export function Companion() {
     ears.setWake(want).catch(earsFailed);
   };
 
-  const act = useRef({ setFound, setWorkWindows, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing });
-  act.current = { setFound, setWorkWindows, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing };
+  const act = useRef({ setFound, setWorkWindows, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, scheduleChatClose, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing });
+  act.current = { setFound, setWorkWindows, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, scheduleChatClose, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing };
   const latest = useRef({ chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice });
   latest.current = { chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice };
 
@@ -1699,9 +1722,9 @@ export function Companion() {
         act.current.forgetChat(); // the conversation so far goes too, or she could still bring something up
         act.current.say("…huh. it's like we just met. hi! i'm mimi.");
       }),
-      desk.onBlur(() => { // you clicked into another app: an empty chat closes by itself
+      desk.onBlur(() => { // switching apps starts the idle close countdown; keep the latest reply visible
         const l = latest.current;
-        if (l.chatOpen && !l.draft.trim() && !l.replying) act.current.closeChat(false);
+        if (l.chatOpen && !l.draft.trim() && !l.replying) act.current.scheduleChatClose();
       }),
     ];
     // Now that she's listening, main sends your settings, quiet/hidden, power and the first-launch welcome. Sent
@@ -1896,7 +1919,12 @@ export function Companion() {
             <input
               ref={inputRef}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                const value = e.target.value;
+                setDraft(value);
+                if (value.trim()) clearTimeout(chatCloseTimer.current);
+                else if (latest.current.chatOpen && !latest.current.replying) scheduleChatClose();
+              }}
               placeholder={replying ? '' : 'say something…'}
               aria-label="Your message"
               autoComplete="off"
