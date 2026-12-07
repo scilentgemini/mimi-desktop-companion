@@ -37,7 +37,11 @@ export const KEEP_SCHEMA = {
     forget: { type: ['string', 'null'] },
     action: {
       type: ['object', 'null'],
-      properties: { type: { type: 'string', enum: [...ACTION_TYPES] }, target: { type: ['string', 'null'] } },
+      properties: {
+        type: { type: 'string', enum: [...ACTION_TYPES] },
+        target: { type: ['string', 'null'] },
+        incognito: { type: 'boolean' },
+      },
       required: ['type', 'target'],
     },
   },
@@ -60,7 +64,7 @@ export function keepPrompt(openTodos: string[], knownFacts: string[], currentQue
 - planning_question: one focused question only when you cannot make a useful plan without a key detail such as the audience or goal. Otherwise null. Don't ask about optional preferences.
 - quest: only if they clearly ask you to break a project into a quest; make a short title and 3-5 small, ordered, concrete steps. Do not invent deadlines. Just mentioning what they are working on is not a request to create a quest.
 - done_quest_step: only if they say they finished a step in the current quest "${currentQuest?.title ?? 'none'}". Its unfinished steps are: ${currentQuest ? questSteps : 'none'}. Return the exact step text, or "step N" if they identify it by number. If they only say they finished "the next step", use the first unfinished one.
-- action: only if they ask you to DO something on their computer right now: open_app (target: the app name), open_website (target: the site or address), web_search (target: what to search for on the web), find_file (they want one of their own files or folders on this computer; target: how they describe it, in their words, e.g. "the invoice pdf from last week"), play_pause / next_track / previous_track (music), volume_up / volume_down / mute, music_reaction (they ask you to dance to the music; check playback and tell them the title if available), now_playing (they ask what's playing; check Spotify, Music, or a YouTube video in a supported browser, and tell them its title if available), battery (they ask about their battery), lock_screen, screen_off, sleep (put the computer to sleep), dark_mode / light_mode / switch_theme, empty_trash, quit_app (target: the app to close), show_desktop (hide all windows), storage (what takes up disk space), disk_space (free space), online (is the internet working), memory, cpu (how busy the processor is, or why the computer is slow), os_info (what operating system/version this is), uptime (how long the computer has been running). Talking ABOUT an app, a website or music is not a command; questions about you are not commands.
+- action: only if they ask you to DO something on their computer right now: open_app (target: the app name; set incognito true only when they explicitly ask for a private window in Brave, Chrome, Edge, or Firefox), open_website (target: the site or address), web_search (target: what to search for on the web), find_file (they want one of their own files or folders on this computer; target: how they describe it, in their words, e.g. "the invoice pdf from last week"), play_pause / next_track / previous_track (music), volume_up / volume_down / mute, music_reaction (they ask you to dance to the music; check playback and tell them the title if available), now_playing (they ask what's playing; check Spotify, Music, or a YouTube video in a supported browser, and tell them its title if available), battery (they ask about their battery), lock_screen, screen_off, sleep (put the computer to sleep), dark_mode / light_mode / switch_theme, empty_trash, quit_app (target: the app to close), show_desktop (hide all windows), storage (what takes up disk space), disk_space (free space), online (is the internet working), memory, cpu (how busy the processor is, or why the computer is slow), os_info (what operating system/version this is), uptime (how long the computer has been running). Talking ABOUT an app, a website or music is not a command; questions about you are not commands.
 - forget: only if they ask to forget something they told you. Known facts: ${knownFacts.length ? knownFacts.map((t) => `"${t}"`).join(', ') : 'none'}.
 Everything else null or empty.`;
 }
@@ -150,6 +154,13 @@ export function workProject(message: string): string | null {
   const match = /^(?:i(?:'m| am)|im|we(?:'re| are)|i've been|we've been)\s+working on\s+(.+?)[.!?]*$/i.exec(message.trim());
   const title = match?.[1].trim().replace(/^["']|["']$/g, '');
   return title && title.length >= 3 ? title.slice(0, 160) : null;
+}
+
+/** An explicit request to start a tracked task; window access stays out of casual project mentions. */
+export function workSessionRequest(message: string): string | null {
+  const match = /^(?:okay[,.]?\s*)?(?:let(?:'|’)s|lets|let us)\s+(?:do|work on|start(?: work on)?|focus on)\s+(.+?)[.!?]*$/i.exec(message.trim());
+  const target = match?.[1].trim().replace(/^["']|["']$/g, '');
+  return target && target.length >= 2 ? target.slice(0, 180) : null;
 }
 
 export type QuestCommand = 'next' | 'pause' | 'resume';

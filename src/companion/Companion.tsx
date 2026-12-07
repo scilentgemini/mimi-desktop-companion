@@ -8,17 +8,17 @@ import { moodWord } from '../brain/behaviour';
 import type { BodyAct, Engine, Reply } from '../brain/engine';
 import { CloudflareEngine, OllamaEngine, TinyEngine } from '../brain/engines';
 import { Memory, type Kept, type ProjectPlan } from '../brain/memory';
-import { looksLikeKeeping, mustKeepFirst, planRevisionRequest, planningRequest, questCommand, quietPart, workProject } from '../brain/keeper';
+import { looksLikeKeeping, mustKeepFirst, planRevisionRequest, planningRequest, questCommand, quietPart, workProject, workSessionRequest } from '../brain/keeper';
 import { pacedLoop } from '../body/paced';
 import { CRISIS_LINE, GENTLE_MS, HELPLINE_URL, INSULT_STREAK_MS, QUIET_AFTER, QUIET_MS, hurtLine, inCrisis, insultLevel, looksLikeRefusal, maskSwears, safeReply } from '../brain/care';
 import { asksForHelp, helpLine } from '../brain/help';
 import { offIdentity } from '../brain/identity';
-import { askedFor, askEveryTime, askLine, doingLine, permissionKey, quickCommand, resultLine, siteUrl, type Action } from '../brain/actions';
+import { appOpenRequest, askedFor, askEveryTime, askLine, doingLine, permissionKey, privateBrowserRequest, quickCommand, resultLine, siteUrl, type Action } from '../brain/actions';
 import { answerClock } from '../brain/moments';
 import { goodMoment, pickTopic } from '../brain/initiative';
 import { answerWhatImDoing, appNote, asksWhatImDoing, isQuietApp, kindOf, type CurrentApp } from '../brain/apps';
 import type { Turn } from '../brain/engine';
-import { desk, type Rect } from './desk';
+import { desk, type AppWindow, type Rect } from './desk';
 import { Flight } from './flight';
 import { Welcome } from './Welcome';
 import { UpdateOffer } from './UpdateOffer';
@@ -71,6 +71,23 @@ const POKE_QUIPS = [
 
 type QuestOffer = { title: string; outline?: string[]; steps?: string[] };
 type PendingPlan = { request: string; fallbackOffer?: QuestOffer; autoTrack?: boolean };
+type WorkWindowPrompt = { questId: string; stepIndex: number; stepText: string; windows: AppWindow[] };
+
+function matchingAppWindow(target: string, windows: AppWindow[]): AppWindow | null {
+  const key = target.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (key.length < 2) return null;
+  const ranked = windows.map((window, index) => {
+    const appName = window.appName.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const appId = window.appId.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const title = window.title.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const score = appName === key || appId === key ? 3
+      : key.length >= 3 && (appName.includes(key) || appId.includes(key)) ? 2
+        : target.trim().includes(' ') && (title === key || title.includes(key)) ? 1
+          : 0;
+    return { window, index, score };
+  }).filter((item) => item.score > 0).sort((a, b) => b.score - a.score || a.index - b.index);
+  return ranked[0]?.window ?? null;
+}
 
 function projectPlanText(plan: ProjectPlan): string {
   const outline = plan.outline.map((item, index) => `${index + 1}. ${item}`).join('\n');
@@ -361,6 +378,9 @@ export function Companion() {
   const foundRef = useRef(false);
   const foundTimer = useRef(0);
   const setFound = (f: FoundFile[] | null) => { foundRef.current = !!f; setFoundState(f); clearTimeout(foundTimer.current); };
+  const [workWindows, setWorkWindowsState] = useState<WorkWindowPrompt | null>(null);
+  const workWindowsRef = useRef<WorkWindowPrompt | null>(null);
+  const setWorkWindows = (prompt: WorkWindowPrompt | null) => { workWindowsRef.current = prompt; setWorkWindowsState(prompt); };
   // A message about hurting yourself: a "find a helpline" button under her answer until you move on.
   const [helpline, setHelpline] = useState(false);
   const helplineRef = useRef(false);
@@ -434,6 +454,7 @@ export function Companion() {
   /** Drop the current conversation (her short-term memory of this chat). */
   const forgetChat = () => {
     setFound(null);
+    setWorkWindows(null);
     talkRef.current++; // a reply still being written is abandoned
     history.current = [];
     herLine.current = '';
@@ -473,7 +494,7 @@ export function Companion() {
   const fadeLater = (text: string) => {
     clearTimeout(sayTimer.current);
     sayTimer.current = window.setTimeout(() => {
-      if (latest.current.chatOpen || pending.current || inviteRef.current || questOfferRef.current || pendingPlanRef.current || foundRef.current || helplineRef.current) return; // you opened the chat, or she's asking yes/no
+      if (latest.current.chatOpen || pending.current || inviteRef.current || questOfferRef.current || pendingPlanRef.current || foundRef.current || workWindowsRef.current || helplineRef.current) return; // you opened the chat, or she's asking yes/no
       setSaid('');
       setYouSaid('');
       herLine.current = '';
@@ -615,6 +636,65 @@ export function Companion() {
     return answerDirectly(id, message, `back to "${quest.title}"! next up: ${quest.steps.find((step) => step.doneAt === undefined)?.text ?? 'your quest is complete'}.`);
   };
 
+  const startWorkSession = async (id: number, message: string, target: string) => {
+    const quest = memory.currentQuest();
+    if (!quest) return answerDirectly(id, message, "we don't have an active quest to work from yet. tell me what you're working on and i'll offer to make one.");
+    const match = memory.workStep(target);
+    if (!match) return answerDirectly(id, message, `i couldn't match "${target}" to an unfinished step in "${quest.title}". try the quest name, "the next step", or the exact step.`);
+    if (!s.settings.noticeWindows) {
+      return answerDirectly(id, message, 'to find a window for a work session, first turn on “Find and switch app windows” in Settings → Privacy & memory. i only check window titles when you ask.');
+    }
+    stageRef.current?.react('look_around', true);
+    const result = await desk.listAppWindows();
+    if (id !== talkRef.current) return;
+    if (!result.ok) return answerDirectly(id, message, `hmm, ${result.error ?? "i couldn't list app windows"}.`);
+    const windows = result.windows ?? [];
+    if (!windows.length) return answerDirectly(id, message, "i couldn't find any open app windows to use. open the app you need, then ask me again.");
+
+    const saved = quest.workspace
+      ? windows.filter((w) => w.appId === quest.workspace?.appId && w.title === quest.workspace?.title)
+      : [];
+    if (saved.length === 1) {
+      const focused = await desk.focusAppWindow(saved[0].id);
+      if (id !== talkRef.current) return;
+      if (!focused.ok) return answerDirectly(id, message, `hmm, ${focused.error}.`);
+      if (focused.windowSelected === false) return answerDirectly(id, message, 'i brought the app forward, but macOS did not confirm the exact saved window. Check Accessibility permission in System Settings → Privacy & Security.');
+      stageRef.current?.react('nod', true);
+      return answerDirectly(id, message, `ready! i've brought your saved work window forward. let's work on step ${match.index + 1}: ${match.step.text}`);
+    }
+
+    setWorkWindows({ questId: quest.id, stepIndex: match.index, stepText: match.step.text, windows });
+    const note = quest.workspace ? "i couldn't find your saved window, so pick a replacement and i'll update the link." : `which window should i use for "${quest.title}"? i'll remember your choice for this quest.`;
+    return answerDirectly(id, message, note);
+  };
+
+  const chooseWorkWindow = async (choice: AppWindow) => {
+    const prompt = workWindowsRef.current;
+    if (!prompt) return;
+    setWorkWindows(null);
+    const id = ++talkRef.current;
+    setReplying(true);
+    mimi.setBusy('reply', true);
+    const focused = await desk.focusAppWindow(choice.id);
+    if (id !== talkRef.current) return;
+    if (!focused.ok) return answerDirectly(id, null, `hmm, ${focused.error ?? "i couldn't switch to that window"}.`);
+    if (focused.windowSelected === false) return answerDirectly(id, null, 'i brought the app forward, but macOS did not confirm the exact selected window. Check Accessibility permission in System Settings → Privacy & Security.');
+    if (!memory.setWorkspace(prompt.questId, choice)) {
+      return answerDirectly(id, null, "i switched to that window, but i couldn't save it because this quest is no longer available.");
+    }
+    saveMemory();
+    stageRef.current?.react('nod', true);
+    const stored = memoryState.current.canSave ? "i'll remember it for this quest." : "i couldn't save the link because my memory file isn't writable.";
+    return answerDirectly(id, null, `ready! let's work on step ${prompt.stepIndex + 1}: ${prompt.stepText} ${stored}`);
+  };
+
+  const cancelWorkWindow = () => {
+    setWorkWindows(null);
+    setSaid('');
+    setYouSaid('');
+    herLine.current = '';
+  };
+
   const chooseQuest = (yes: boolean) => {
     const offer = questOfferRef.current;
     if (!offer) return;
@@ -629,8 +709,23 @@ export function Companion() {
 
   // --- Hands ------------------------------------------------------------------------------------------------
   /** Do it (main checks it again), and say how it went. */
-  const runAction = async (a: Action, url?: string) => {
+  const runAction = async (id: number, a: Action, url?: string) => {
+    if (a.type === 'open_app' && !a.incognito && s.settings.noticeWindows) {
+      const listed = await desk.listAppWindows();
+      if (id !== talkRef.current) return '';
+      if (!listed.ok) return `hmm, ${listed.error ?? "i couldn't list app windows"}.`;
+      const window = matchingAppWindow(a.target ?? '', listed.windows ?? []);
+      if (window) {
+        const focused = await desk.focusAppWindow(window.id);
+        if (id !== talkRef.current) return '';
+        if (!focused.ok) return `hmm, ${focused.error ?? "i couldn't switch to that window"}.`;
+        if (focused.windowSelected === false) return 'i brought the app forward, but macOS did not confirm the exact window.';
+        stageRef.current?.react('nod', true);
+        return 'switched to the matching open window.';
+      }
+    }
     const r = await desk.act({ ...a, url });
+    if (id !== talkRef.current) return '';
     const info = r.info && typeof r.info === 'object' ? (r.info as Record<string, unknown>) : {};
     if (a.type === 'music_reaction' && r.ok && info.playing === true) stageRef.current?.dance();
     else stageRef.current?.react(r.ok && a.type !== 'music_reaction' ? 'nod' : 'look_around', true);
@@ -669,8 +764,9 @@ export function Companion() {
       const key = permissionKey(a);
       if (a.type === 'open_website' && !url) text = `hmm, which website do you mean by "${a.target}"?`;
       else if (key && !s.settings.allowed.includes(key)) { ask({ a, url, key }); text = askLine(a); }
-      else text = await runAction(a, url);
+      else text = await runAction(id, a, url);
     }
+    if (id !== talkRef.current) return;
     await answerDirectly(id, message, [text, ...alsoSaid].filter(Boolean).join(' '));
   };
   /**
@@ -791,8 +887,9 @@ export function Companion() {
     }
     if (yes) {
       if (p.key) desk.allow(p.key);
-      text = await runAction(p.a, p.url);
+      text = await runAction(id, p.a, p.url);
     }
+    if (id !== talkRef.current) return;
     await answerDirectly(id, message, text);
   };
 
@@ -908,6 +1005,7 @@ export function Companion() {
       if (/^(no|nope|nah|not now|later|maybe later|im busy|i'm busy)\b/i.test(message)) return answerDirectly(id, message, 'okay, maybe later!');
     }
     setFound(null); // a new message: the last list of files goes
+    setWorkWindows(null);
     showHelpline(false);
     // Hard moments first, whatever brain is picked (care.ts): code answers, the same every time.
     if (crisis) {
@@ -942,6 +1040,11 @@ export function Companion() {
       }
       return planProject(id, message, `${pending.request}\nAdditional details from the user: ${message}`, pending.fallbackOffer, pending.autoTrack);
     }
+    const workTarget = workSessionRequest(message);
+    if (workTarget) {
+      await memoryReady.current;
+      return startWorkSession(id, message, workTarget);
+    }
     if (Date.now() >= s.gentleUntil && planningRequest(message)) return planProject(id, message);
     const project = Date.now() >= s.gentleUntil ? workProject(message) : null;
     if (project) {
@@ -966,6 +1069,10 @@ export function Companion() {
     // Fixed commands ("pause", "skip this song", "louder", battery): code, instant, no model needed.
     const quick = quickCommand(message);
     if (quick) return doAction(id, message, quick);
+    const privateWindow = privateBrowserRequest(message);
+    if (privateWindow) return doAction(id, message, privateWindow);
+    const appRequest = appOpenRequest(message);
+    if (appRequest) return doAction(id, message, appRequest);
     // "what time is it?" / "what's the date?": her computer's clock, answered directly (moments.ts answerClock).
     const clock = answerClock(message);
     if (clock) {
@@ -1338,6 +1445,7 @@ export function Companion() {
   const applySettings = (next: Settings) => {
     const was = s.settings;
     s.settings = next;
+    if (was.noticeWindows && !next.noticeWindows) setWorkWindows(null);
     s.size = SIZE_PX[next.size];
     s.pad = Math.round(s.size * 0.38);
     s.speed = SPEED[next.speed];
@@ -1373,8 +1481,8 @@ export function Companion() {
     ears.setWake(want).catch(earsFailed);
   };
 
-  const act = useRef({ setFound, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing });
-  act.current = { setFound, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing };
+  const act = useRef({ setFound, setWorkWindows, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing });
+  act.current = { setFound, setWorkWindows, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing };
   const latest = useRef({ chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice });
   latest.current = { chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice };
 
@@ -1526,7 +1634,7 @@ export function Companion() {
       if (e.key !== 'Escape') return;
       if (tag.playing) act.current.endGame('okay, game over!');
       else if (latest.current.chatOpen) act.current.closeChat();
-      else { setSaid(''); setYouSaid(''); herLine.current = ''; act.current.setFound(null); } // dismiss a reminder, something she said, a file list
+      else { setSaid(''); setYouSaid(''); herLine.current = ''; act.current.setFound(null); act.current.setWorkWindows(null); } // dismiss a reminder, something she said, a file list
     };
     window.addEventListener('keydown', esc);
     const offs = [
@@ -1737,6 +1845,24 @@ export function Companion() {
               </li>
             ))}
           </ul>
+        )}
+        {workWindows && !replying && (
+          <>
+            <ul className="files work-windows" onClick={(e) => e.stopPropagation()}>
+              {workWindows.windows.map((w) => (
+                <li key={w.id}>
+                  <span className="file">
+                    <b title={w.title}>{w.title}</b>
+                    <small title={w.appName}>{w.appName}</small>
+                  </span>
+                  <button type="button" onClick={() => chooseWorkWindow(w)}>use</button>
+                </li>
+              ))}
+            </ul>
+            <div className="confirm">
+              <button type="button" onClick={(e) => { e.stopPropagation(); cancelWorkWindow(); }}>cancel</button>
+            </div>
+          </>
         )}
         {confirming && !replying && (
           <div className="confirm">

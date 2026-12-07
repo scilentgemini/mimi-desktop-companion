@@ -311,6 +311,8 @@ function Privacy({ state, set }: Props) {
       <h2>Privacy &amp; memory</h2>
       <Toggle label="Notice which app I'm using" checked={s.noticeApps} onChange={set('noticeApps')}
         hint="She sees only the app's name (like Safari), never window titles or what's in them. It stays on this computer." />
+      <Toggle label="Find and switch app windows" checked={s.noticeWindows} onChange={set('noticeWindows')}
+        hint="When you ask, she can use app names and window titles to switch to an open window or help with a work session. She never reads window contents; titles stay on this computer and are saved only with a quest." />
       <h3 className="sub">Apps and sites she may open</h3>
       {s.allowed.length === 0 ? (
         <p className="intro">None yet. She asks the first time she opens an app or website for you.</p>

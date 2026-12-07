@@ -5,13 +5,14 @@ type Off = () => void;
 type On<T> = (fn: (data: T) => void) => Off;
 import type { Settings } from './settings';
 import type { OllamaChatResponse } from '../brain/engines';
-import type { MemoryData } from '../brain/memory';
+import type { MemoryData, QuestWorkspace } from '../brain/memory';
 import type { Action } from '../brain/actions';
 
 import type { FileQuery, FoundFile, KnownFolder } from '../brain/files';
 
 export type Activity = { idle: number; focus: number };
 export type Rect = { x: number; y: number; width: number; height: number };
+export type AppWindow = QuestWorkspace & { id: string };
 
 export type Desk = {
   platform: string;
@@ -24,6 +25,10 @@ export type Desk = {
   ready(): void;
   /** Find your files (electron/files.js). Names and folders come back; the paths stay in main. */
   findFiles(q: FileQuery): Promise<{ files?: FoundFile[]; total?: number; off?: boolean; error?: string }>;
+  /** List app names and window titles only for an explicit app-switch or work-session request. */
+  listAppWindows(): Promise<{ ok: boolean; windows?: AppWindow[]; error?: string }>;
+  /** Focus a window from the latest list; main revalidates the choice before acting. */
+  focusAppWindow(id: string): Promise<{ ok: boolean; windowSelected?: boolean; error?: string }>;
   /** Open (or show in its folder) the n-th file of the latest list. Programs are always only shown. */
   /** Open one of the standard folders (Downloads, Documents, …). */
   openKnownFolder(name: KnownFolder): Promise<{ ok: boolean; error?: string }>;
@@ -102,6 +107,8 @@ const stub: Desk = {
   platform: 'web',
   onScreen: none, cross: () => {},
   findFiles: async () => ({ error: 'no computer to search here' }),
+  listAppWindows: async () => ({ ok: false, error: "i can't find app windows in a browser" }),
+  focusAppWindow: async () => ({ ok: false, error: "i can't switch app windows in a browser" }),
   openKnownFolder: async () => ({ ok: false }),
   openFile: async () => ({ ok: false }),
   screenNow: async () => ({ x: 0, y: 0, width: innerWidth, height: innerHeight, screens: [] }), ready: () => {}, onCursor: none, onActivity: none, onAway: none, onBack: none,

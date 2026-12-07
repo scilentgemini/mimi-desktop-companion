@@ -22,7 +22,7 @@ export const ACTION_TYPES = [
   'storage', 'disk_space', 'online', 'memory', 'cpu', 'os_info', 'uptime',
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
-export type Action = { type: ActionType; target?: string };
+export type Action = { type: ActionType; target?: string; incognito?: boolean };
 
 const TARGETED: ActionType[] = ['open_app', 'open_website', 'web_search', 'find_file', 'quit_app'];
 
@@ -42,6 +42,59 @@ export function quickCommand(message: string): Action | null {
   ];
   for (const [re, type] of rules) if (re.test(m)) return { type };
   return systemCommand(m, please);
+}
+
+/** Explicit private-window requests use code so they work even when the selected brain cannot return actions. */
+export function privateBrowserRequest(message: string): Action | null {
+  const m = message.toLowerCase();
+  if (!/\b(open|launch|start|switch to|take me to|go to)\b/.test(m)
+    || !/\b(incognito|in[- ]private|private(?: (browsing|window|mode|tab))?)\b/.test(m)) return null;
+  const browsers: [RegExp, string][] = [
+    [/\bbrave(?: browser)?\b/, 'Brave Browser'],
+    [/\b(?:google )?chrome\b/, 'Google Chrome'],
+    [/\b(?:microsoft )?edge\b/, 'Microsoft Edge'],
+    [/\b(?:mozilla )?firefox\b/, 'Firefox'],
+  ];
+  const browser = browsers.find(([pattern]) => pattern.test(m));
+  return browser ? { type: 'open_app', target: browser[1], incognito: true } : null;
+}
+
+/** Clear app-launch requests are actions even when the selected brain answers conversationally instead. */
+export function appOpenRequest(message: string): Action | null {
+  const request = message.trim().replace(/[,.!?]+$/g, '')
+    .replace(/(?:[\s,]+(?:for me|for you|please|now|thanks|thank you))+$/i, '').trim();
+  const lead = String.raw`(?:(?:hey )?mimi[:,]?\s+)?(?:(?:can|could|would) you\s+|please\s+|i want (?:you to|to)\s+|i'd like (?:you to|to)\s+)*`;
+  const match = request.match(new RegExp(`^${lead}(?:open|launch|switch to)\\s+(.+?)$`, 'i'))
+    ?? request.match(new RegExp(`^${lead}(?:bring|move)\\s+(.+?)\\s+(?:to (?:the )?front|forward|to (?:the )?foreground)$`, 'i'))
+    ?? request.match(new RegExp(`^${lead}(?:focus|activate)\\s+(.+?)$`, 'i'))
+    ?? request.match(/^i want\s+(.+?)\s+open$/i);
+  if (!match) return null;
+  let target = match[1].replace(/[,.!?]+$/g, '').trim();
+  const explicitlyApp = /^(?:app|application)\s+/i.test(target) || /\s+(?:app|application)$/i.test(target);
+  target = target.replace(/^(?:app|application)\s+/i, '').replace(/\s+(?:app|application)$/i, '').trim();
+  if (!target || target.length > 60 || !/^[\p{L}\p{N} ._+&'()-]+$/u.test(target)) return null;
+
+  const website = /^(?:the )?(?:website|site|page)\s+/i.test(target) || /\s+(?:website|site|page)$/i.test(target)
+    || /^(?:https?:\/\/|www\.)/i.test(target) || /\b[\w-]+\.(?:com|org|net|edu|gov|io|ai|co|tv|dev|app)\b/i.test(target);
+  if (website) {
+    const address = target.replace(/^(?:the )?(?:website|site|page)\s+/i, '').replace(/\s+(?:website|site|page)$/i, '').trim();
+    return siteUrl(address) ? { type: 'open_website', target: address } : null;
+  }
+
+  const webNames = new Set([
+    'amazon', 'chatgpt', 'claude', 'duckduckgo', 'facebook', 'github', 'gmail', 'google',
+    'instagram', 'linkedin', 'netflix', 'reddit', 'tiktok', 'twitch', 'twitter', 'wikipedia', 'youtube',
+  ]);
+  if (!explicitlyApp && webNames.has(target.toLowerCase())) return null;
+
+  const aliases: Record<string, string> = {
+    brave: 'Brave Browser', 'brave browser': 'Brave Browser',
+    chrome: 'Google Chrome', 'chrome browser': 'Google Chrome', 'google chrome': 'Google Chrome',
+    edge: 'Microsoft Edge', 'edge browser': 'Microsoft Edge', 'microsoft edge': 'Microsoft Edge',
+    firefox: 'Firefox', 'firefox browser': 'Firefox',
+    safari: 'Safari', 'safari browser': 'Safari',
+  };
+  return { type: 'open_app', target: aliases[target.toLowerCase()] ?? target };
 }
 
 // Things that sound like "quit X" but aren't apps.
@@ -225,7 +278,10 @@ export function normalizeAction(raw: unknown): Action | null {
   if (!type) return null;
   if (!TARGETED.includes(type)) return { type };
   const target = typeof o.target === 'string' ? o.target.replace(/\p{Cc}/gu, '').trim().slice(0, 120) : '';
-  return target ? { type, target } : null; // "open" without saying what: nothing to do
+  if (!target) return null; // "open" without saying what: nothing to do
+  return type === 'open_app' && o.incognito === true
+    ? { type, target, incognito: true }
+    : { type, target };
 }
 
 /** "youtube" → https://www.youtube.com, "github.com/foo" → https://github.com/foo. Only http(s); null if unclear. */
@@ -245,7 +301,7 @@ export function siteUrl(target: string): string | null {
 
 /** What she'd be allowed once you say yes: an app by name, a website by host. */
 export function permissionKey(a: Action): string | null {
-  if (a.type === 'open_app') return `app:${a.target!.toLowerCase()}`;
+  if (a.type === 'open_app') return `app:${a.target!.toLowerCase()}${a.incognito ? ':private' : ''}`;
   if (a.type === 'open_website') {
     const url = siteUrl(a.target!);
     return url ? `site:${new URL(url).hostname.replace(/^www\./, '')}` : null;
@@ -255,7 +311,9 @@ export function permissionKey(a: Action): string | null {
 
 /** In her bubble when asking first: "open spotify?" */
 export function askLine(a: Action): string {
-  if (a.type === 'open_app') return `want me to open ${a.target}?`;
+  if (a.type === 'open_app') return a.incognito
+    ? `want me to open a private window in ${a.target}?`
+    : `want me to open ${a.target}?`;
   const url = a.target ? siteUrl(a.target) : null;
   return `want me to open ${url ? new URL(url).hostname.replace(/^www\./, '') : a.target}?`;
 }
@@ -263,7 +321,9 @@ export function askLine(a: Action): string {
 /** What she says as she does it. */
 export function doingLine(a: Action): string {
   switch (a.type) {
-    case 'open_app': return `on it! opening ${a.target!.toLowerCase()}.`;
+    case 'open_app': return a.incognito
+      ? `on it! opening a private window in ${a.target}.`
+      : `on it! opening ${a.target!.toLowerCase()}.`;
     case 'open_website': return `opening ${a.target!.toLowerCase()}!`;
     case 'web_search': return `searching for "${a.target}"!`;
     case 'find_file': return ''; // she answers with what she found instead

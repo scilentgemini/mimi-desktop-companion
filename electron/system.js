@@ -17,6 +17,166 @@ const osa = (script, lang) => run('/usr/bin/osascript', [...(lang ? ['-l', lang]
 const ps = (script, ms) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], ms);
 const nope = (what) => ({ ok: false, error: `i can't ${what} on this system yet` });
 const failed = (r, why = "that didn't work") => (r.error ? { ok: false, error: why } : null);
+const windowField = String.fromCharCode(31), windowRow = String.fromCharCode(30);
+
+const MAC_WINDOWS = `
+on cleanField(value, rowSep, fieldSep)
+  set oldDelimiters to AppleScript's text item delimiters
+  set AppleScript's text item delimiters to {rowSep, fieldSep, return, linefeed}
+  set parts to text items of value
+  set AppleScript's text item delimiters to " "
+  set value to parts as text
+  set AppleScript's text item delimiters to oldDelimiters
+  return value
+end cleanField
+set rowSep to ASCII character 30
+set fieldSep to ASCII character 31
+set outputRows to ""
+tell application "System Events"
+  repeat with p in (application processes whose background only is false and visible is true)
+    set appName to my cleanField(name of p as text, rowSep, fieldSep)
+    set appId to appName
+    try
+      set appId to my cleanField(bundle identifier of p as text, rowSep, fieldSep)
+    end try
+    set pid to unix id of p as text
+    repeat with i from 1 to count of windows of p
+      set windowTitle to name of window i of p as text
+      if windowTitle is not "" then
+        set windowTitle to my cleanField(windowTitle, rowSep, fieldSep)
+        set outputRows to outputRows & pid & fieldSep & i & fieldSep & appId & fieldSep & appName & fieldSep & windowTitle & rowSep
+      end if
+    end repeat
+  end repeat
+end tell
+return outputRows
+`;
+
+const WINDOWS_API = String.raw`Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class MimiWindows {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int max);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLength(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int command);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  public static string List() {
+    var rows = new List<string>();
+    var listed = EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+      if (!IsWindowVisible(hWnd)) return true;
+      var length = GetWindowTextLength(hWnd);
+      if (length < 1) return true;
+      var title = new StringBuilder(length + 1);
+      GetWindowText(hWnd, title, title.Capacity);
+      uint pid;
+      GetWindowThreadProcessId(hWnd, out pid);
+      var appId = "process-" + pid;
+      var appName = "App";
+      try {
+        using (var process = Process.GetProcessById((int)pid)) {
+          appId = process.ProcessName.ToLowerInvariant();
+          appName = appId;
+          try {
+            var description = process.MainModule.FileVersionInfo.FileDescription;
+            if (!String.IsNullOrWhiteSpace(description)) appName = description;
+          } catch (System.ComponentModel.Win32Exception) {}
+        }
+      } catch (ArgumentException) {}
+      var sep = ((char)31).ToString();
+      var cleanTitle = title.ToString().Replace("\r", " ").Replace("\n", " ").Replace(sep, " ");
+      var row = hWnd.ToInt64() + sep + appId + sep + appName.Replace(sep, " ") + sep + cleanTitle;
+      rows.Add(Convert.ToBase64String(Encoding.UTF8.GetBytes(row)));
+      return true;
+    }, IntPtr.Zero);
+    if (!listed) throw new InvalidOperationException("Could not enumerate app windows.");
+    return String.Join(Environment.NewLine, rows.ToArray());
+  }
+  public static bool Focus(long handle) {
+    var hWnd = new IntPtr(handle);
+    if (!IsWindow(hWnd)) return false;
+    ShowWindow(hWnd, 9);
+    return SetForegroundWindow(hWnd);
+  }
+}
+'@
+`;
+
+async function appWindows() {
+  if (mac) {
+    const r = await osa(MAC_WINDOWS);
+    if (r.error) return { ok: false, error: "macOS didn't allow access to app windows. Allow Mimi under System Settings → Privacy & Security → Accessibility, then try again." };
+    try {
+      const windows = r.out.split(windowRow).filter(Boolean).map((row) => {
+      const [pid, index, appId, appName, ...title] = row.split(windowField);
+        if (!/^\d+$/.test(pid) || !/^\d+$/.test(index) || !appId || !appName || !title.length) throw new Error('invalid window row');
+        return { handle: Number(pid), index: Number(index), appId, appName, title: title.join(windowField) };
+      });
+      return { ok: true, windows };
+    } catch {
+      return { ok: false, error: "i couldn't read the app window list from macOS." };
+    }
+  }
+  if (win32) {
+    const r = await ps(`${WINDOWS_API}\n[MimiWindows]::List()`, 12000);
+    if (r.error) return { ok: false, error: "i couldn't list app windows on Windows." };
+    try {
+      const windows = r.out.split(/\r?\n/).filter(Boolean).map((line) => {
+        const [handle, appId, appName, ...title] = Buffer.from(line, 'base64').toString('utf8').split(windowField);
+        if (!/^\d+$/.test(handle) || !appId || !appName || !title.length) throw new Error('invalid window row');
+        return { handle: Number(handle), appId, appName, title: title.join(windowField) };
+      });
+      return { ok: true, windows };
+    } catch {
+      return { ok: false, error: "i couldn't read the app window list from Windows." };
+    }
+  }
+  return { ok: false, error: "i can't find app windows on this system yet." };
+}
+
+/** Window titles are queried only after the user asks to switch apps or start a work session. */
+export async function listAppWindows() {
+  const result = await appWindows();
+  if (!result.ok) return result;
+  return {
+    ok: true,
+    windows: result.windows.filter((w) => !/^(electron|mimi)$/i.test(w.appName) && w.title.trim()).slice(0, 40),
+  };
+}
+
+/** Recheck the selected app/title before focusing; never trust a stale window handle from the page. */
+export async function focusAppWindow(target) {
+  if (!target || typeof target.appId !== 'string' || typeof target.title !== 'string') {
+    return { ok: false, error: 'that window is no longer available; choose it again.' };
+  }
+  const result = await appWindows();
+  if (!result.ok) return result;
+  const matches = result.windows.filter((w) => w.appId === target.appId && w.title === target.title);
+  const window = typeof target.handle === 'number'
+    ? matches.find((w) => w.handle === target.handle && (target.index === undefined || w.index === target.index))
+    : matches.length === 1 ? matches[0] : undefined;
+  if (!window) return { ok: false, error: 'i can no longer identify that window uniquely; choose it again.' };
+  if (mac) {
+    const r = await osa(`tell application "System Events"\nset targetProcess to first application process whose unix id is ${window.handle}\nset frontmost of targetProcess to true\ntry\nset index of window ${window.index} of targetProcess to 1\nreturn "window"\non error\nreturn "app"\nend try\nend tell`);
+    return r.error
+      ? { ok: false, error: "macOS didn't allow Mimi to activate this app. Check System Settings → Privacy & Security → Accessibility." }
+      : { ok: true, windowSelected: r.out === 'window' };
+  }
+  if (win32) {
+    const r = await ps(`${WINDOWS_API}\n[MimiWindows]::Focus([long]${window.handle})`, 8000);
+    return r.error || r.out.toLowerCase() !== 'true'
+      ? { ok: false, error: "Windows couldn't bring that window forward." }
+      : { ok: true, windowSelected: true };
+  }
+  return { ok: false, error: "i can't switch app windows on this system yet." };
+}
 
 // --- Controls ----------------------------------------------------------------------------------------------------
 

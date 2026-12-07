@@ -6,12 +6,13 @@
 // Built: npm run build && npm start
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray } from 'electron';
 import { execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as updates from './updates.js';
 import * as files from './files.js';
-import { system, SYSTEM_ACTIONS } from './system.js';
+import { focusAppWindow, listAppWindows, system, SYSTEM_ACTIONS } from './system.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEV_URL = process.env.MIMI_DEV_URL; // set by scripts/desktop.mjs
@@ -58,7 +59,7 @@ const CHOICES = {
   hearing: [['local', 'On this computer (Whisper)'], ['cloudflare', 'Cloudflare (sends what you say)'], ['basic', 'Basic (fastest, less accurate)']],
 };
 // On/off settings the Settings window may switch (anything else it sends is refused).
-const TOGGLES = ['stayPut', 'edges', 'speak', 'listen', 'noticeApps', 'showThoughts', 'startAtLogin', 'updates'];
+const TOGGLES = ['stayPut', 'edges', 'speak', 'listen', 'noticeApps', 'noticeWindows', 'showThoughts', 'startAtLogin', 'updates'];
 const DEFAULTS = {
   style: 'pixel',
   brain: 'local', localModel: 'bonsai-2:4b',
@@ -66,6 +67,7 @@ const DEFAULTS = {
   stayPut: false, showThoughts: false, hotkey: HOTKEYS[0], startAtLogin: false,
   edges: false, // when she wanders, she keeps to the edges and corners of the screen (src/companion/life.ts)
   noticeApps: false, // off until you switch it on: she doesn't look at what you're doing unless you want her to
+  noticeWindows: false, // window titles are only read on request, to switch apps or for a work session
   allowed: [], // apps and sites you've said yes to once ("app:spotify", "site:youtube.com"); she asks before others
   speak: false, // read her replies out loud (system voice, offline)
   listen: false, // listen for "mimi" all the time (microphone stays on); tap-to-talk works without it
@@ -77,6 +79,8 @@ const DEFAULTS = {
   welcomed: false, // she has asked which brain you want (first launch); see the welcome in src/companion/Welcome.tsx
 };
 let settings = { ...DEFAULTS };
+let windowTargets = new Map();
+let windowTargetsExpire = 0;
 const settingsFile = () => join(app.getPath('userData'), 'settings.json');
 
 function loadSettings() {
@@ -104,6 +108,7 @@ function setSetting(key, value, why = 'choice') {
     winRestarts = 0; // switching it on again is a fresh start
     if (value) watchApps(); else stopWatchingApps();
   }
+  if (key === 'noticeWindows' && !value) { windowTargets.clear(); windowTargetsExpire = 0; }
   send('settings', settings);
   panelRefresh(); // an open Settings window shows the change too (it may have come from the tray)
   trayMenu(); // radio marks and the shortcut shown next to "Talk to Mimi"
@@ -352,7 +357,7 @@ async function forgetEverything() {
     defaultId: 1,
     cancelId: 1,
     message: 'Make Mimi forget everything?',
-    detail: 'Your name, everything you told her, your notes, to-dos and reminders will be deleted from this computer. This can\'t be undone.',
+    detail: 'Your name, everything you told her, your notes, to-dos, reminders, quests and saved workspaces will be deleted from this computer. This can\'t be undone.',
   });
   if (response !== 0) return;
   try {
@@ -362,6 +367,8 @@ async function forgetEverything() {
     dialog.showMessageBox({ type: 'error', message: "Mimi's memory file couldn't be deleted.", detail: String(e?.message ?? e) });
     return;
   }
+  windowTargets.clear();
+  windowTargetsExpire = 0;
   send('memory-wiped');
 }
 function openMemoryFile() {
@@ -556,6 +563,16 @@ ipcMain.on('mimi:clickable', (_e, on) => win?.setIgnoreMouseEvents(!on, { forwar
 // nothing goes through a shell where it can be avoided. Every action is written to actions.log (tray → Her memory).
 const ACTIONS = new Set(['open_app', 'open_website', 'web_search', 'play_pause', 'next_track', 'previous_track', 'volume_up', 'volume_down', 'mute', ...SYSTEM_ACTIONS]);
 const SAFE_APP = /^[\p{L}\p{N} ._+&'()-]{1,60}$/u; // a name like "Visual Studio Code", never a path or a command
+const PRIVATE_BROWSERS = {
+  brave: { app: 'Brave Browser', command: 'brave', flag: '--incognito' },
+  'brave browser': { app: 'Brave Browser', command: 'brave', flag: '--incognito' },
+  chrome: { app: 'Google Chrome', command: 'chrome', flag: '--incognito' },
+  'google chrome': { app: 'Google Chrome', command: 'chrome', flag: '--incognito' },
+  edge: { app: 'Microsoft Edge', command: 'msedge', flag: '--inprivate' },
+  'microsoft edge': { app: 'Microsoft Edge', command: 'msedge', flag: '--inprivate' },
+  firefox: { app: 'Firefox', command: 'firefox', flag: '--private-window' },
+  'mozilla firefox': { app: 'Firefox', command: 'firefox', flag: '--private-window' },
+};
 const actionLog = () => join(app.getPath('userData'), 'actions.log');
 const run = (file, args) => new Promise((res) => execFile(file, args, { timeout: 8000, windowsHide: true }, (err, out) => res(err ? { error: err } : { out: String(out).trim() })));
 const osa = (script) => run('/usr/bin/osascript', ['-e', script]);
@@ -581,6 +598,20 @@ async function act(a) {
     case 'open_app': {
       const name = String(a.target ?? '').trim();
       if (!SAFE_APP.test(name)) return { ok: false, error: 'that app name looks odd' };
+      if (a.incognito === true) {
+        const browserKey = name.toLowerCase();
+        const browser = Object.hasOwn(PRIVATE_BROWSERS, browserKey) ? PRIVATE_BROWSERS[browserKey] : null;
+        if (!browser) return { ok: false, error: 'private windows work with Brave, Chrome, Edge, or Firefox' };
+        if (mac) {
+          const r = await run('/usr/bin/open', ['-n', '-a', browser.app, '--args', browser.flag]);
+          return r.error ? { ok: false, error: `i couldn't open a private window in ${browser.app}` } : { ok: true };
+        }
+        if (win32) {
+          const r = await run('cmd.exe', ['/c', 'start', '""', browser.command, browser.flag]);
+          return r.error ? { ok: false, error: `i couldn't open a private window in ${browser.app}` } : { ok: true };
+        }
+        return { ok: false, error: "i can't open private browser windows on this system yet" };
+      }
       if (mac) { const r = await run('/usr/bin/open', ['-a', name]); return r.error ? { ok: false, error: `i couldn't find an app called "${name}"` } : { ok: true }; }
       if (win32 && /^[\w .-]+$/.test(name)) { const r = await run('cmd.exe', ['/c', 'start', '""', name]); return r.error ? { ok: false, error: `i couldn't open "${name}"` } : { ok: true }; }
       return { ok: false, error: "i can't open apps on this system yet" };
@@ -624,6 +655,35 @@ ipcMain.handle('mimi:act', async (_e, a) => {
   try {
     appendFileSync(actionLog(), `${new Date().toISOString()}  ${a?.type ?? '?'}${a?.target ? ` "${a.target}"` : ''}  ${result.ok ? 'done' : `failed: ${result.error}`}\n`);
   } catch { /* the log is a courtesy; never block the action on it */ }
+  return result;
+});
+ipcMain.handle('mimi:app-windows', async () => {
+  if (!settings.noticeWindows) return { ok: false, error: 'window access is off' };
+  windowTargets.clear();
+  windowTargetsExpire = 0;
+  const result = await listAppWindows().catch((e) => ({ ok: false, error: String(e?.message ?? e) }));
+  if (!settings.noticeWindows) return { ok: false, error: 'window access is off' };
+  if (!result.ok) return result;
+  windowTargetsExpire = Date.now() + 60_000;
+  const windows = result.windows.flatMap((w) => {
+    if (typeof w.appId !== 'string' || typeof w.appName !== 'string' || typeof w.title !== 'string'
+      || typeof w.handle !== 'number' || !w.appId || !w.appName || !w.title
+      || w.appId.length > 200 || w.appName.length > 100 || w.title.length > 500) return [];
+    const id = randomUUID();
+    windowTargets.set(id, { appId: w.appId, appName: w.appName, title: w.title, handle: w.handle, index: w.index });
+    return [{ id, appId: w.appId, appName: w.appName, title: w.title }];
+  });
+  return { ok: true, windows };
+});
+ipcMain.handle('mimi:focus-window', async (_e, id) => {
+  if (!settings.noticeWindows) return { ok: false, error: 'window access is off' };
+  if (Date.now() > windowTargetsExpire) { windowTargets.clear(); windowTargetsExpire = 0; }
+  if (typeof id !== 'string') return { ok: false, error: 'choose a window from the list first' };
+  const target = windowTargets.get(id);
+  if (!target) return { ok: false, error: 'that window choice has expired; ask me to start the work session again' };
+  const result = await focusAppWindow(target).catch((e) => ({ ok: false, error: String(e?.message ?? e) }));
+  windowTargets.clear();
+  windowTargetsExpire = 0;
   return result;
 });
 // Finding your files (electron/files.js): the page sends a query (never a sentence or a path); she lists up to 5

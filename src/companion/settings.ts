@@ -14,6 +14,7 @@ export type Settings = {
   edges: boolean; // when she wanders, she keeps to the edges and corners of the screen (life.ts)
   showThoughts: boolean;
   noticeApps: boolean; // she knows which app you're using (name only); off by default
+  noticeWindows: boolean; // she can read window titles only on request, to switch apps or start a work session; off by default
   allowed: string[]; // apps/sites you've said yes to opening ("app:spotify", "site:youtube.com")
   speak: boolean; // she reads her replies out loud (system voice, offline)
   listen: boolean; // she listens for "mimi" all the time (offline recognition, microphone on)
@@ -24,7 +25,7 @@ export type Settings = {
 export const DEFAULT_SETTINGS: Settings = {
   style: 'pixel',
   brain: 'local', localModel: 'bonsai-2:4b',
-  size: 'small', speed: 'normal', personality: 'balanced', replies: 'normal', stayPut: false, edges: false, showThoughts: false, noticeApps: false,
+  size: 'small', speed: 'normal', personality: 'balanced', replies: 'normal', stayPut: false, edges: false, showThoughts: false, noticeApps: false, noticeWindows: false,
   allowed: [], speak: false, listen: false, listenHotkey: 'CommandOrControl+Shift+Enter', hearing: 'local',
 };
 

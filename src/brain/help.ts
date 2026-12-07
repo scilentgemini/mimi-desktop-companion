@@ -30,7 +30,7 @@ export function helpLine(): string {
   const does = [...new Set(types.filter((t) => !TELLS.includes(t)).map((t) => HELP[t]))];
   const tells = [...new Set(TELLS.map((t) => HELP[t]))];
   return `i can ${list(does)}. ask me about your ${list(tells)} too. `
-    + 'i keep reminders and notes, help plan projects with my local or cloud brain, revise plans, track quest steps, and we can play tag!';
+    + 'i keep reminders and notes, help plan projects with my local or cloud brain, revise plans, track quest steps, switch to a window you picked for a work session, and we can play tag!';
 }
 
 /** "what can you do?", "help", "what can i ask you?" (a whole question, not "can you help me with my essay"). */

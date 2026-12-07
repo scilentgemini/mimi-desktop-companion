@@ -9,7 +9,8 @@ export type Fact = { id: string; text: string; at: number; when?: string; follow
 export type Note = { id: string; text: string; at: number };
 export type Todo = { id: string; text: string; at: number; done?: number };
 export type QuestStep = { text: string; doneAt?: number };
-export type Quest = { id: string; title: string; at: number; steps: QuestStep[]; outline?: string[]; pausedAt?: number; done?: number };
+export type QuestWorkspace = { appId: string; appName: string; title: string };
+export type Quest = { id: string; title: string; at: number; steps: QuestStep[]; outline?: string[]; workspace?: QuestWorkspace; pausedAt?: number; done?: number };
 export type ProjectPlan = { title: string; outline: string[]; steps: string[] };
 export type Reminder = { id: string; what: string; due: number; at: number; done?: number };
 export type MemoryData = { version: 1; name?: string; facts: Fact[]; notes: Note[]; todos: Todo[]; reminders: Reminder[]; quests: Quest[] };
@@ -134,6 +135,42 @@ export class Memory {
   currentQuest() { return [...this.data.quests].reverse().find((q) => q.done === undefined && q.pausedAt === undefined && q.steps.some((step) => step.doneAt === undefined)) ?? null; }
   pausedQuest() { return [...this.data.quests].reverse().find((q) => q.done === undefined && q.pausedAt !== undefined && q.steps.some((step) => step.doneAt === undefined)) ?? null; }
   latestQuest() { return this.data.quests[this.data.quests.length - 1] ?? null; }
+  workStep(target: string) {
+    const quest = this.currentQuest();
+    if (!quest) return null;
+    const unfinished = quest.steps.flatMap((step, index) => step.doneAt === undefined ? [{ step, index }] : []);
+    if (!unfinished.length) return null;
+    const query = normalizeWords(target);
+    if (!query || /^(?:(?:the )?(?:next|current|first) (?:step|task)|(?:next|current|first)|this|that|it|(?:the|my) (?:project|quest))$/.test(query)) {
+      return unfinished[0];
+    }
+    const number = /\b(?:step|task|number)\s+(\d+)\b/.exec(query);
+    if (number) {
+      const index = Number(number[1]) - 1;
+      return unfinished.find((item) => item.index === index) ?? null;
+    }
+    const title = normalizeWords(quest.title);
+    if (query === title || (query.length >= 5 && (query.includes(title) || title.includes(query)))) return unfinished[0];
+    const exact = unfinished.filter(({ step }) => normalizeWords(step.text) === query);
+    if (exact.length === 1) return exact[0];
+    if (query.split(' ').filter(Boolean).length < 2) return null;
+    const ranked = unfinished
+      .map((item) => ({ ...item, score: overlap(item.step.text, target) }))
+      .sort((a, b) => b.score - a.score);
+    return ranked[0]?.score >= 0.75 && ranked[0].score - (ranked[1]?.score ?? 0) >= 0.2
+      ? { step: ranked[0].step, index: ranked[0].index }
+      : null;
+  }
+  setWorkspace(questId: string, value: QuestWorkspace) {
+    const quest = this.data.quests.find((item) => item.id === questId);
+    if (!quest) return false;
+    const appId = typeof value?.appId === 'string' ? value.appId.trim().slice(0, 200) : '';
+    const appName = typeof value?.appName === 'string' ? value.appName.trim().slice(0, 100) : '';
+    const title = typeof value?.title === 'string' ? value.title.trim().slice(0, 500) : '';
+    if (!appId || !appName || !title) return false;
+    quest.workspace = { appId, appName, title };
+    return true;
+  }
   startQuest(plan: { title: string; steps: string[]; outline?: string[] }, now = new Date()): Quest | null {
     const title = typeof plan.title === 'string' ? plan.title.trim().slice(0, 160) : '';
     const steps = Array.isArray(plan.steps) ? plan.steps.map((step) => (typeof step === 'string' ? step.trim().slice(0, 180) : '')).filter(Boolean) : [];
@@ -241,6 +278,11 @@ function clean(d: MemoryData): MemoryData {
   const quests: Quest[] = [];
   for (const e of list(d.quests)) {
     const title = text(e.title);
+    const workspace = obj(e.workspace) ? {
+      appId: text(e.workspace.appId)?.slice(0, 200),
+      appName: text(e.workspace.appName)?.slice(0, 100),
+      title: text(e.workspace.title)?.slice(0, 500),
+    } : null;
     const outline = Array.isArray(e.outline)
       ? e.outline.map(text).filter((item): item is string => !!item).map((item) => item.slice(0, 180)).slice(0, 5)
       : [];
@@ -255,6 +297,9 @@ function clean(d: MemoryData): MemoryData {
         : undefined);
       quests.push({
         ...base(e), title, steps, outline: outline.length ? outline : undefined,
+        workspace: workspace?.appId && workspace.appName && workspace.title
+          ? { appId: workspace.appId, appName: workspace.appName, title: workspace.title }
+          : undefined,
         pausedAt: when(e.pausedAt), done,
       });
     }
@@ -276,6 +321,7 @@ function clean(d: MemoryData): MemoryData {
 
 // Loose text matching for "done" and "forget": the person rarely repeats a to-do word for word.
 const words = (s: string) => new Set(s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2));
+const normalizeWords = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 const same = (a: string, b: string) => overlap(a, b) > 0.8;
 function overlap(a: string, b: string) {
   const A = words(a), B = words(b);

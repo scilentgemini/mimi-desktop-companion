@@ -156,6 +156,7 @@ It's charming, but much less clever.
 | "i'm working on my portfolio" | offers to turn it into a quest; if you say yes, she makes a short step list and tracks your progress |
 | "help me plan the doc", "what should we include?" | asks if essential context is missing, suggests an outline and ordered tasks, lets you revise them, then offers to track them as a quest |
 | "what's next?", "done with step 1", "pause my quest", "resume my quest" | shows the next step, marks progress, or pauses and resumes your current quest |
+| "let's do the next step", "let's do step 2" | starts work on that unfinished quest step; the first time, pick an open window and Mimi remembers it for that quest |
 | "open spotify", "go to github.com", "search for …" | opens it (asks you the first time for each app or website) |
 | "find the invoice i made last week", "where's my logo file?", "find my photos from yesterday" | searches your home folder (names first, then words inside files) and lists up to 5 matches, newest first, with **open** and **show** (in its folder) |
 | "open downloads", "open my documents folder", "open my mimi folder" | opens it. Downloads, Documents, Desktop, Pictures, Videos and your home folder directly (Music and Photos need the word *folder*: "open music" is the app); any other folder by name, or a list to pick from if there are several |
@@ -184,6 +185,8 @@ It's charming, but much less clever.
 
 Project planning uses the selected local or Cloudflare brain; her tiny brain can't reliably make an outline. Accepted quests save both the outline and tasks. Mimi suggests and tracks work but doesn't edit files.
 
+To switch to an already-open app window or use quest-linked work sessions, enable **Settings → Privacy & memory → Find and switch app windows**. Mimi reads app names and window titles only for an explicit request, and can bring a matching app window forward. For a work session, choose a window once and she remembers its app and title with that quest, locally. She never reads window contents or sends titles to her language model. macOS may ask you to allow Accessibility access. The Windows implementation is part of the preview and hasn't been tested on real hardware.
+
 Her moods change through the day: livelier in the morning, sleepier late at night, a bit grumpy if you keep poking
 her. Clicks elsewhere on the screen go straight through to your other apps; only Mimi and her bubble catch the mouse.
 
@@ -202,7 +205,7 @@ Everything else is in the **Settings** window, with a line under each choice say
 | **Movement** | Speed (Calm · Normal · Zippy) · **Stay put** (she stays in her spot, still floating gently; *Call her over* still brings her) · **Keep near the edges** (when she wanders, she keeps to the edges and corners of your screen) · **Screen** (with more than one screen: which one she lives on; also in the menu as *Move her to*) |
 | **Brain** | On this computer (Ollama) · Cloudflare (your own key, sends your chats) · Her own little brain. Your **Cloudflare key** (check & save, remove) and the **local model** (get Ollama, download her model, no commands to type) are right there · Replies (Careful · Normal · Playful) |
 | **Voice** | Speak her replies (system voice, never while quiet or in a call app) · Listen for "mimi" (keeps the microphone on; paused while she's hidden, quiet, in a call app, or you're away) · Hearing (On this computer (Whisper) · Cloudflare · Basic) · Talk shortcut · Summon shortcut |
-| **Privacy & memory** | Notice which app I'm using (the app's name only) · the apps and sites she may open, each removable · open her memory file · open her action log · forget everything |
+| **Privacy & memory** | Notice which app I'm using (the app's name only) · Find and switch app windows (window titles on request, off by default) · the apps and sites she may open, each removable · open her memory file · open her action log · forget everything |
 | **General** | Start at login · Show her thoughts (a small card with what she wants, what she's doing, and why) · Check for updates (on by default; she always asks first) · version, *Check now* / *Update now* |
 
 Your choices are saved and kept between restarts.
@@ -228,7 +231,8 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   `memory.json`, in the app's data folder. Open it any time from Settings → Privacy & memory, or wipe it with
   **Forget everything**. Her mood, wants, position and your settings live in the same folder:
   `~/Library/Application Support/Mimi` on a Mac, `%APPDATA%\Mimi` on Windows. Delete it to give her a fresh start.
-- **What she can do on your computer** is a fixed list: open apps and websites, search the web (DuckDuckGo), play,
+- **What she can do on your computer** is a fixed list: open apps and websites, open private windows in Brave, Chrome,
+  Edge or Firefox when you explicitly ask, search the web (DuckDuckGo), play,
   pause or skip music, check Spotify or Music playback or YouTube video playback and its title in Safari, Chrome,
   Brave, Edge or Chromium on a Mac (to dance when you ask; she never listens to audio), change the volume,
   check the battery, find your files, lock the screen, turn it off, put the
