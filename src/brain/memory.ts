@@ -1,21 +1,24 @@
 import { parseWhen, sayWhen } from './when';
 import type { Action } from './actions';
 
-// What Mimi remembers about the person she lives with: their name, things they've told her, notes, to-dos and
-// reminders. Plain data, saved by the body wherever it keeps things (the desktop: a memory.json the person can open
-// or wipe from the tray). Nothing here talks to a model: keeper.ts decides WHAT to keep, this decides HOW it's kept.
+// What Mimi remembers about the person she lives with: their name, things they've told her, notes, to-dos, reminders
+// and project quests. Plain data, saved by the body wherever it keeps things (the desktop: a memory.json the person
+// can open or wipe from the tray). Nothing here talks to a model: keeper.ts decides WHAT to keep, this decides HOW.
 
 export type Fact = { id: string; text: string; at: number; when?: string; followUp?: number; followedUp?: boolean };
 export type Note = { id: string; text: string; at: number };
 export type Todo = { id: string; text: string; at: number; done?: number };
+export type QuestStep = { text: string; doneAt?: number };
+export type Quest = { id: string; title: string; at: number; steps: QuestStep[]; outline?: string[]; pausedAt?: number; done?: number };
+export type ProjectPlan = { title: string; outline: string[]; steps: string[] };
 export type Reminder = { id: string; what: string; due: number; at: number; done?: number };
-export type MemoryData = { version: 1; name?: string; facts: Fact[]; notes: Note[]; todos: Todo[]; reminders: Reminder[] };
+export type MemoryData = { version: 1; name?: string; facts: Fact[]; notes: Note[]; todos: Todo[]; reminders: Reminder[]; quests: Quest[] };
 
 /**
  * What a message changed. `said`: for her language model ("you set a reminder for …"), so it confirms truthfully.
  * `confirm`: the same in her own voice, used when the model forgets to say it.
  */
-export type Kept = { said: string; confirm: string; problem?: boolean };
+export type Kept = { said: string; confirm: string; problem?: boolean; questEvent?: 'step' | 'complete' };
 
 /** What keeper.ts extracted from one message. */
 export type Extracted = {
@@ -25,6 +28,10 @@ export type Extracted = {
   note: string | null;
   todo: string | null;
   done_todo: string | null;
+  planning: ProjectPlan | null;
+  planning_question: string | null;
+  quest: { title: string; steps: string[] } | null;
+  done_quest_step: string | null;
   forget: string | null;
   /** Something to do on the computer (actions.ts), if the message asked for it. Memory ignores it. */
   action?: Action | null;
@@ -32,7 +39,7 @@ export type Extracted = {
 
 const MAX_FACTS = 200; // a long friendship, but not a diary
 const id = () => crypto.randomUUID();
-const empty = (): MemoryData => ({ version: 1, facts: [], notes: [], todos: [], reminders: [] });
+const empty = (): MemoryData => ({ version: 1, facts: [], notes: [], todos: [], reminders: [], quests: [] });
 
 export class Memory {
   data: MemoryData;
@@ -79,6 +86,33 @@ export class Memory {
       this.data.todos.push({ id: id(), text: x.todo.trim(), at: t });
       kept.push({ said: `you added a to-do: ${x.todo.trim()}`, confirm: `added to your list: ${x.todo.trim()}.` });
     }
+    if (x.quest) {
+      const quest = this.startQuest(x.quest, now);
+      if (quest) kept.push({ said: `you started a quest for ${quest.title}`, confirm: `quest started: ${quest.title}. first up: ${quest.steps[0].text}.` });
+    }
+    if (x.done_quest_step) {
+      const quest = this.currentQuest();
+      if (!quest) {
+        kept.push({ said: 'there is no active quest step to complete', confirm: "i don't have an active quest right now.", problem: true });
+      } else {
+        const numbered = /\b(?:step|number)\s*(\d+)\b/i.exec(x.done_quest_step);
+        const candidate = numbered ? quest.steps[Number(numbered[1]) - 1] : closest(quest.steps.filter((step) => step.doneAt === undefined), x.done_quest_step, (step) => step.text);
+        const step = candidate && candidate.doneAt === undefined ? candidate : null;
+        if (!step) {
+          kept.push({ said: `you said you finished a step in "${quest.title}", but the step wasn't clear`, confirm: 'which quest step did you finish?', problem: true });
+        } else {
+          step.doneAt = t;
+          const complete = quest.steps.every((item) => item.doneAt !== undefined);
+          if (complete) quest.done = t;
+          const next = quest.steps.find((item) => item.doneAt === undefined);
+          kept.push({
+            said: `you finished "${step.text}" in the quest "${quest.title}"${complete ? '; the quest is complete' : ''}`,
+            confirm: complete ? `quest complete: ${quest.title}! nicely done.` : `step complete! ${next?.text ? `next up: ${next.text}.` : ''}`,
+            questEvent: complete ? 'complete' : 'step',
+          });
+        }
+      }
+    }
     if (x.done_todo) {
       const todo = closest(this.openTodos(), x.done_todo, (o) => o.text);
       if (todo) {
@@ -97,6 +131,33 @@ export class Memory {
   }
 
   openTodos() { return this.data.todos.filter((o) => !o.done); }
+  currentQuest() { return [...this.data.quests].reverse().find((q) => q.done === undefined && q.pausedAt === undefined && q.steps.some((step) => step.doneAt === undefined)) ?? null; }
+  pausedQuest() { return [...this.data.quests].reverse().find((q) => q.done === undefined && q.pausedAt !== undefined && q.steps.some((step) => step.doneAt === undefined)) ?? null; }
+  latestQuest() { return this.data.quests[this.data.quests.length - 1] ?? null; }
+  startQuest(plan: { title: string; steps: string[]; outline?: string[] }, now = new Date()): Quest | null {
+    const title = typeof plan.title === 'string' ? plan.title.trim().slice(0, 160) : '';
+    const steps = Array.isArray(plan.steps) ? plan.steps.map((step) => (typeof step === 'string' ? step.trim().slice(0, 180) : '')).filter(Boolean) : [];
+    if (title.length < 3 || steps.length < 2 || steps.length > 6) return null;
+    const outline = Array.isArray(plan.outline) ? plan.outline.map((item) => (typeof item === 'string' ? item.trim().slice(0, 180) : '')).filter(Boolean).slice(0, 5) : [];
+    const t = now.getTime();
+    const current = this.currentQuest();
+    if (current) current.pausedAt = t;
+    const quest = { id: id(), title, at: t, steps: steps.map((text) => ({ text })), outline: outline.length ? outline : undefined };
+    this.data.quests.push(quest);
+    return quest;
+  }
+  pauseQuest(now = Date.now()) {
+    const quest = this.currentQuest();
+    if (quest) quest.pausedAt = now;
+    return quest;
+  }
+  resumeQuest() {
+    const current = this.currentQuest();
+    if (current) return current;
+    const quest = this.pausedQuest();
+    if (quest) delete quest.pausedAt;
+    return quest ?? null;
+  }
   upcoming(now = Date.now()) { return this.data.reminders.filter((r) => !r.done && r.due > now).sort((a, b) => a.due - b.due); }
   dueReminders(now = Date.now()) { return this.data.reminders.filter((r) => !r.done && r.due <= now); }
   /** Things she'd like to ask about: dated facts whose moment has passed (within the last 3 days). */
@@ -113,6 +174,18 @@ export class Memory {
     if (facts.length) lines.push(`Things you remember about them: ${facts.map((f) => f.text + (f.when ? ` (${f.when})` : '')).join('; ')}.`);
     const todos = this.openTodos().slice(-6);
     if (todos.length) lines.push(`Their open to-dos: ${todos.map((o) => o.text).join('; ')}.`);
+    const quest = this.currentQuest();
+    if (quest) {
+      const next = quest.steps.findIndex((step) => step.doneAt === undefined);
+      lines.push(`Their current quest is "${quest.title}" (${quest.steps.filter((step) => step.doneAt !== undefined).length}/${quest.steps.length} steps done). The next step is "${quest.steps[next]?.text}".`);
+      if (quest.outline?.length) lines.push(`Its outline is: ${quest.outline.join('; ')}.`);
+    } else {
+      const paused = this.pausedQuest();
+      if (paused) {
+        lines.push(`Their latest quest, "${paused.title}", is paused.`);
+        if (paused.outline?.length) lines.push(`Its outline is: ${paused.outline.join('; ')}.`);
+      }
+    }
     const notes = d.notes.slice(-4);
     if (notes.length) lines.push(`Their latest notes: ${notes.map((n) => n.text).join('; ')}.`);
     const soon = this.upcoming(now.getTime()).slice(0, 3);
@@ -137,6 +210,7 @@ export class Memory {
       notes: add(loaded.notes, early.notes),
       todos: add(loaded.todos, early.todos),
       reminders: add(loaded.reminders, early.reminders),
+      quests: add(loaded.quests, early.quests),
     };
   }
 }
@@ -164,6 +238,27 @@ function clean(d: MemoryData): MemoryData {
   const list = (v: unknown) => (Array.isArray(v) ? v.filter(obj) : []);
   const base = (e: Record<string, unknown>) => ({ id: text(e.id) ?? id(), at: num(e.at, 0) });
   const when = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  const quests: Quest[] = [];
+  for (const e of list(d.quests)) {
+    const title = text(e.title);
+    const outline = Array.isArray(e.outline)
+      ? e.outline.map(text).filter((item): item is string => !!item).map((item) => item.slice(0, 180)).slice(0, 5)
+      : [];
+    const steps: QuestStep[] = list(e.steps).filter((step) => text(step.text)).slice(0, 6)
+      .map((step) => {
+        const doneAt = when(step.doneAt);
+        return doneAt === undefined ? { text: text(step.text)! } : { text: text(step.text)!, doneAt };
+      });
+    if (title && steps.length >= 2) {
+      const done = when(e.done) ?? (steps.every((step) => step.doneAt !== undefined)
+        ? Math.max(...steps.map((step) => step.doneAt!))
+        : undefined);
+      quests.push({
+        ...base(e), title, steps, outline: outline.length ? outline : undefined,
+        pausedAt: when(e.pausedAt), done,
+      });
+    }
+  }
   return {
     version: 1,
     name: text(d.name) ?? undefined,
@@ -175,6 +270,7 @@ function clean(d: MemoryData): MemoryData {
     reminders: list(d.reminders).filter((e) => text(e.what) && when(e.due) !== undefined).map((e) => ({
       ...base(e), what: text(e.what)!, due: e.due as number, done: when(e.done),
     })),
+    quests,
   };
 }
 

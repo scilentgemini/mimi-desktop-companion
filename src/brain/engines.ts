@@ -1,7 +1,7 @@
 import type { ChatTrainer } from '../chat-brain/chatTrainer';
-import type { Engine, OpenerRequest, Reply, ReplyRequest } from './engine';
+import type { Engine, OpenerRequest, Reply, ReplyRequest, Turn } from './engine';
 import { KEEP_SCHEMA, keepPrompt, normalizeKept } from './keeper';
-import type { Extracted } from './memory';
+import type { Extracted, Quest } from './memory';
 import { ACT_TOOL, PERSONA, stateNote, tidy, tidyLive, toActs } from './persona';
 
 // The engines Mimi can think with. Each one is small: the persona, state and act tool are shared (persona.ts).
@@ -61,14 +61,18 @@ export class OllamaEngine implements Engine {
     return this.chat(openerMessages(req));
   }
 
-  async keep(message: string, openTodos: string[], knownFacts: string[]): Promise<Extracted | null> {
+  async keep(message: string, openTodos: string[], knownFacts: string[], currentQuest?: Quest | null, history?: Turn[]): Promise<Extracted | null> {
     const r = await this.send({
       model: this.model(),
-      messages: [{ role: 'system', content: keepPrompt(openTodos, knownFacts.slice(-30)) }, { role: 'user', content: message }],
+      messages: [
+        { role: 'system', content: keepPrompt(openTodos, knownFacts.slice(-30), currentQuest) },
+        ...(history ? past(history) : []),
+        { role: 'user', content: message },
+      ],
       format: KEEP_SCHEMA, // the model must answer with exactly this JSON form
       think: false,
       keep_alive: '30m',
-      options: { temperature: 0, num_predict: 250 }, // the same message should always give the same form
+      options: { temperature: 0, num_predict: 450 }, // the same message should always give the same form
     });
     if (r.error) throw new Error(r.error);
     try {
@@ -136,14 +140,18 @@ export class CloudflareEngine implements Engine {
     return this.chat(openerMessages(req));
   }
 
-  async keep(message: string, openTodos: string[], knownFacts: string[]): Promise<Extracted | null> {
+  async keep(message: string, openTodos: string[], knownFacts: string[], currentQuest?: Quest | null, history?: Turn[]): Promise<Extracted | null> {
     let r: CloudflareResult;
     try {
       r = (await this.send({
-        messages: [{ role: 'system', content: keepPrompt(openTodos, knownFacts.slice(-30)) }, { role: 'user', content: message }],
+        messages: [
+          { role: 'system', content: keepPrompt(openTodos, knownFacts.slice(-30), currentQuest) },
+          ...(history ? past(history) : []),
+          { role: 'user', content: message },
+        ],
         response_format: { type: 'json_schema', json_schema: KEEP_SCHEMA }, // JSON mode: exactly this form
         temperature: 0,
-        max_tokens: 300,
+        max_tokens: 450,
       })) as CloudflareResult;
     } catch (e) {
       if (/JSON Mode couldn't be met/i.test(String(e))) return null; // it couldn't fill the form: keep nothing

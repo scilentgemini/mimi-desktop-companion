@@ -7,8 +7,8 @@ import { onReturn, onTheHour } from '../brain/moments';
 import { moodWord } from '../brain/behaviour';
 import type { BodyAct, Engine, Reply } from '../brain/engine';
 import { CloudflareEngine, OllamaEngine, TinyEngine } from '../brain/engines';
-import { Memory, type Kept } from '../brain/memory';
-import { looksLikeKeeping, mustKeepFirst, quietPart } from '../brain/keeper';
+import { Memory, type Kept, type ProjectPlan } from '../brain/memory';
+import { looksLikeKeeping, mustKeepFirst, planRevisionRequest, planningRequest, questCommand, quietPart, workProject } from '../brain/keeper';
 import { pacedLoop } from '../body/paced';
 import { CRISIS_LINE, GENTLE_MS, HELPLINE_URL, INSULT_STREAK_MS, QUIET_AFTER, QUIET_MS, hurtLine, inCrisis, insultLevel, looksLikeRefusal, maskSwears, safeReply } from '../brain/care';
 import { asksForHelp, helpLine } from '../brain/help';
@@ -68,6 +68,15 @@ const POKE_QUIPS = [
   'i shall pretend that was an official inspection.',
   'one click, one very important hello.',
 ];
+
+type QuestOffer = { title: string; outline?: string[]; steps?: string[] };
+type PendingPlan = { request: string; fallbackOffer?: QuestOffer; autoTrack?: boolean };
+
+function projectPlanText(plan: ProjectPlan): string {
+  const outline = plan.outline.map((item, index) => `${index + 1}. ${item}`).join('\n');
+  const steps = plan.steps.map((item, index) => `${index + 1}. ${item}`).join('\n');
+  return `for "${plan.title}", i'd include:\n${outline}\n\nthen i'd tackle it in this order:\n${steps}\n\nwant me to track these steps as a quest?`;
+}
 
 // How often she's drawn. A 120 Hz screen redrawing a hovering robot all day was her biggest battery cost (~37% of a
 // CPU core), so she only gets every frame when something moves fast. Tune freely: these are frames per second.
@@ -361,6 +370,40 @@ export function Companion() {
   const inviteRef = useRef(false);
   const inviteTimer = useRef(0);
   const setInvite = (on: boolean) => { inviteRef.current = on; setInviting(on); clearTimeout(inviteTimer.current); };
+  const [questOffer, setQuestOfferState] = useState<QuestOffer | null>(null);
+  const questOfferRef = useRef<QuestOffer | null>(null);
+  const questOfferTimer = useRef(0);
+  const setQuestOffer = (offer: QuestOffer | null) => {
+    questOfferRef.current = offer;
+    setQuestOfferState(offer);
+    clearTimeout(questOfferTimer.current);
+    if (offer) questOfferTimer.current = window.setTimeout(() => {
+      if (questOfferRef.current !== offer) return;
+      questOfferRef.current = null;
+      setQuestOfferState(null);
+      setSaid('');
+    }, 60_000);
+  };
+  const pendingPlanRef = useRef<PendingPlan | null>(null);
+  const pendingPlanTimer = useRef(0);
+  const setPendingPlan = (pending: PendingPlan | null) => {
+    pendingPlanRef.current = pending;
+    clearTimeout(pendingPlanTimer.current);
+    if (pending) pendingPlanTimer.current = window.setTimeout(() => {
+      if (pendingPlanRef.current !== pending) return;
+      pendingPlanRef.current = null;
+      if (pending.fallbackOffer?.outline && pending.fallbackOffer.steps) {
+        setQuestOffer(pending.fallbackOffer);
+        setSaid(projectPlanText({
+          title: pending.fallbackOffer.title,
+          outline: pending.fallbackOffer.outline,
+          steps: pending.fallbackOffer.steps,
+        }));
+      } else {
+        setSaid('');
+      }
+    }, 60_000);
+  };
   // Her engines (src/brain/engines.ts): a local model through Ollama, a bigger one on Cloudflare with your own key,
   // and her own tiny chat-brain as the fallback when either can't be reached.
   const engines = useMemo(() => {
@@ -430,19 +473,24 @@ export function Companion() {
   const fadeLater = (text: string) => {
     clearTimeout(sayTimer.current);
     sayTimer.current = window.setTimeout(() => {
-      if (latest.current.chatOpen || pending.current || inviteRef.current || foundRef.current || helplineRef.current) return; // you opened the chat, or she's asking yes/no
+      if (latest.current.chatOpen || pending.current || inviteRef.current || questOfferRef.current || pendingPlanRef.current || foundRef.current || helplineRef.current) return; // you opened the chat, or she's asking yes/no
       setSaid('');
       setYouSaid('');
       herLine.current = '';
     }, 4000 + text.length * 60);
   };
 
-  const answerDirectly = async (id: number, message: string | null, text: string) => {
+  const answerDirectly = async (id: number, message: string | null, text: string, typewrite = true) => {
     speak(text);
-    for (let i = 1; i <= text.length; i++) {
+    if (typewrite) {
+      for (let i = 1; i <= text.length; i++) {
+        if (id !== talkRef.current) return;
+        setSaid(text.slice(0, i));
+        await new Promise((r) => setTimeout(r, TYPE_MS));
+      }
+    } else {
       if (id !== talkRef.current) return;
-      setSaid(text.slice(0, i));
-      await new Promise((r) => setTimeout(r, TYPE_MS));
+      setSaid(text);
     }
     const turns = message ? [{ who: 'you' as const, text: message }] : [];
     history.current = [...history.current, ...turns, { who: 'mimi' as const, text }].slice(-8);
@@ -450,6 +498,133 @@ export function Companion() {
     lastChatAt.current = Date.now();
     setReplying(false);
     mimi.setBusy('reply', false);
+  };
+
+  const saveQuest = (id: number, plan: Pick<ProjectPlan, 'title' | 'steps'> & Partial<Pick<ProjectPlan, 'outline'>>, message: string | null) => {
+    const previous = memory.currentQuest();
+    const quest = memory.startQuest(plan);
+    if (!quest) return answerDirectly(id, message, "i couldn't make a useful quest with at least two small steps. try asking me again with a more specific goal.");
+    saveMemory();
+    stageRef.current?.react('hop', true);
+    const paused = previous ? ` i paused "${previous.title}" so you can pick it up later.` : '';
+    return answerDirectly(id, message, `quest started: ${quest.title}! first step: ${quest.steps[0].text}. tell me when you finish a step, or ask "what's next?"${paused}`);
+  };
+
+  const createQuest = async (id: number, title: string, message: string | null) => {
+    const engine: Engine = engines[s.settings.brain] ?? engines.tiny;
+    if (!engine.keep) {
+      return answerDirectly(id, message, "i can't reliably make and save a quest with my little brain. switch to the local or cloud brain in Settings → Brain, then ask me again.");
+    }
+    try {
+      await memoryReady.current;
+      const request = `Make a quest for this project: ${title}`;
+      const plan = await engine.keep(request, memory.openTodos().map((t) => t.text),
+        memory.data.facts.map((f) => f.text), memory.currentQuest(), history.current);
+      if (id !== talkRef.current) return;
+      if (plan?.planning_question) {
+        setPendingPlan({ request, autoTrack: true });
+        return answerDirectly(id, message, `${plan.planning_question} tell me a little more and i'll make the quest.`);
+      }
+      if (plan?.planning) return saveQuest(id, plan.planning, message);
+      if (!plan?.quest) {
+        setPendingPlan({ request, autoTrack: true });
+        return answerDirectly(id, message, "i couldn't make a clear set of steps yet. what's the main goal, and who is it for?");
+      }
+      return saveQuest(id, plan.quest, message);
+    } catch (e) {
+      if (id !== talkRef.current) return;
+      const why = unreachable(e);
+      setBrainNote(`quest planning failed: ${why}`);
+      return answerDirectly(id, message, `i couldn't make that quest just now (${why}). your project isn't lost; try again in a moment.`);
+    }
+  };
+
+  const planProject = async (id: number, message: string, request = message, fallbackOffer?: QuestOffer, autoTrack = false) => {
+    const engine: Engine = engines[s.settings.brain] ?? engines.tiny;
+    if (!engine.keep) {
+      if (fallbackOffer) setQuestOffer(fallbackOffer);
+      return answerDirectly(id, message, "i'd love to help plan it, but i need the local or cloud brain to make a useful outline. switch in Settings → Brain, then ask me again.");
+    }
+    try {
+      await memoryReady.current;
+      const result = await engine.keep(request, memory.openTodos().map((t) => t.text),
+        memory.data.facts.map((f) => f.text), memory.currentQuest(), history.current);
+      if (id !== talkRef.current) return;
+      if (result?.planning_question) {
+        setPendingPlan({ request, fallbackOffer, autoTrack });
+        return answerDirectly(id, message, `${result.planning_question} tell me a little more and i'll make the outline.`);
+      }
+      if (autoTrack && result?.quest) {
+        setPendingPlan(null);
+        return saveQuest(id, result.quest, message);
+      }
+      if (!result?.planning) {
+        setPendingPlan({ request, fallbackOffer, autoTrack });
+        return answerDirectly(id, message, "i couldn't make a useful outline yet. what's the project's goal, and who is it for?");
+      }
+      const plan = result.planning;
+      setPendingPlan(null);
+      if (autoTrack) return saveQuest(id, plan, message);
+      setQuestOffer(plan);
+      return answerDirectly(id, message, projectPlanText(plan), false);
+    } catch (e) {
+      if (id !== talkRef.current) return;
+      if (fallbackOffer) setQuestOffer(fallbackOffer);
+      const why = unreachable(e);
+      setBrainNote(`planning failed: ${why}`);
+      return answerDirectly(id, message, `i couldn't plan that just now (${why}). your project isn't lost; try again in a moment.`);
+    }
+  };
+
+  const revisePlan = (id: number, message: string, offer: QuestOffer) => {
+    if (!offer.outline || !offer.steps) return;
+    const request = [
+      'Revise this proposed project plan using the requested changes. Keep useful details and return a complete updated outline and ordered tasks. This is not yet a request to track the plan.',
+      `Title: ${offer.title}`,
+      `Outline: ${offer.outline.join('; ')}`,
+      `Tasks: ${offer.steps.join('; ')}`,
+      `Requested change: ${message}`,
+    ].join('\n');
+    return planProject(id, message, request, offer);
+  };
+
+  const answerQuestCommand = (id: number, message: string, command: 'next' | 'pause' | 'resume') => {
+    if (command === 'next') {
+      const quest = memory.currentQuest();
+      if (quest) {
+        const index = quest.steps.findIndex((step) => step.doneAt === undefined);
+        return answerDirectly(id, message, `quest: ${quest.title}. step ${index + 1} of ${quest.steps.length}: ${quest.steps[index].text}`);
+      }
+      const paused = memory.pausedQuest();
+      if (paused) return answerDirectly(id, message, `your quest "${paused.title}" is paused. say "resume my quest" when you'd like to continue.`);
+      const latest = memory.latestQuest();
+      if (latest?.done !== undefined) return answerDirectly(id, message, `you finished the quest "${latest.title}"! nicely done.`);
+      return answerDirectly(id, message, "we don't have a quest going yet. tell me what you're working on and i'll offer to make one.");
+    }
+    if (command === 'pause') {
+      const quest = memory.pauseQuest();
+      if (!quest) return answerDirectly(id, message, "there isn't an active quest to pause right now.");
+      saveMemory();
+      return answerDirectly(id, message, `paused "${quest.title}". your progress is safe; say "resume my quest" when you're ready.`);
+    }
+    const wasActive = memory.currentQuest();
+    const quest = memory.resumeQuest();
+    if (!quest) return answerDirectly(id, message, "there isn't a paused quest to resume yet.");
+    if (wasActive) return answerDirectly(id, message, `we're already working on "${quest.title}".`);
+    saveMemory();
+    return answerDirectly(id, message, `back to "${quest.title}"! next up: ${quest.steps.find((step) => step.doneAt === undefined)?.text ?? 'your quest is complete'}.`);
+  };
+
+  const chooseQuest = (yes: boolean) => {
+    const offer = questOfferRef.current;
+    if (!offer) return;
+    setQuestOffer(null);
+    const id = ++talkRef.current;
+    const message = yes ? 'yes' : 'no';
+    setReplying(true);
+    mimi.setBusy('reply', true);
+    if (yes) return offer.steps ? saveQuest(id, { title: offer.title, steps: offer.steps, outline: offer.outline }, message) : createQuest(id, offer.title, message);
+    return answerDirectly(id, message, offer.steps ? "no pressure. the outline will be here if you need it." : 'no pressure. tell me whenever you want to make it a quest.');
   };
 
   // --- Hands ------------------------------------------------------------------------------------------------
@@ -630,7 +805,7 @@ export function Companion() {
     if (now - s.sillyAt < SILLY_LINE_COOLDOWN_MS || Math.random() >= SILLY_LINE_CHANCE
       || quiet() || now < s.gentleUntil || s.hidden || s.locked || isQuietApp(s.app?.kind)
       || chatOpen || replying || !!said || !!herLine.current || s.starting
-      || welcomingRef.current || !!offerRef.current || !!pending.current || inviteRef.current
+      || welcomingRef.current || !!offerRef.current || !!pending.current || inviteRef.current || !!questOfferRef.current || !!pendingPlanRef.current
       || foundRef.current || helplineRef.current || now - s.lastTalkAt < 12_000) return;
     s.sillyAt = now;
     say(pick(lines), { ms: 4600 });
@@ -713,6 +888,19 @@ export function Companion() {
       if (/^(no|nope|nah|dont|don't|cancel|never ?mind)\b/i.test(message)) { talkRef.current--; return confirm(false, message); }
       ask(null); // you moved on: the question is dropped
     }
+    if (questOfferRef.current && !pendingPlanRef.current) {
+      const offer = questOfferRef.current;
+      if (/^(yes|yeah|yep|sure|ok|okay|go ahead|do it|do that|please|track (?:it|them|these steps)|make it a quest)\b/i.test(message)) {
+        setQuestOffer(null);
+        return offer.steps ? saveQuest(id, { title: offer.title, steps: offer.steps, outline: offer.outline }, message) : createQuest(id, offer.title, message);
+      }
+      if (/^(no|nope|nah|not now|later|maybe later|dont|don't|cancel)\b/i.test(message)) {
+        setQuestOffer(null);
+        return answerDirectly(id, message, offer.steps ? "no pressure. the outline will be here if you need it." : 'no pressure. tell me whenever you want to make it a quest.');
+      }
+      if (offer.outline && offer.steps && planRevisionRequest(message)) return revisePlan(id, message, offer);
+      setQuestOffer(null); // a different message means they moved on
+    }
     // Answering "wanna play tag?" by typing (or saying) it.
     if (inviteRef.current) {
       setInvite(false);
@@ -722,8 +910,47 @@ export function Companion() {
     setFound(null); // a new message: the last list of files goes
     showHelpline(false);
     // Hard moments first, whatever brain is picked (care.ts): code answers, the same every time.
-    if (crisis) return careFor(id, message);
-    if (rude) return hurtBy(id, message, rude);
+    if (crisis) {
+      setPendingPlan(null);
+      setQuestOffer(null);
+      return careFor(id, message);
+    }
+    if (rude) {
+      setPendingPlan(null);
+      setQuestOffer(null);
+      return hurtBy(id, message, rude);
+    }
+    const questAction = questCommand(message);
+    if (questAction) {
+      setPendingPlan(null);
+      await memoryReady.current;
+      return answerQuestCommand(id, message, questAction);
+    }
+    if (pendingPlanRef.current) {
+      const pending = pendingPlanRef.current;
+      setPendingPlan(null);
+      if (/^(cancel|never ?mind|not now|forget it|stop)$/i.test(message.trim())) {
+        if (pending.fallbackOffer) {
+          setQuestOffer(pending.fallbackOffer);
+          return answerDirectly(id, message, `okay, the earlier plan is unchanged.\n\n${projectPlanText({
+            title: pending.fallbackOffer.title,
+            outline: pending.fallbackOffer.outline ?? [],
+            steps: pending.fallbackOffer.steps ?? [],
+          })}`, false);
+        }
+        return answerDirectly(id, message, "okay, i won't guess at the plan. tell me whenever you're ready.");
+      }
+      return planProject(id, message, `${pending.request}\nAdditional details from the user: ${message}`, pending.fallbackOffer, pending.autoTrack);
+    }
+    if (Date.now() >= s.gentleUntil && planningRequest(message)) return planProject(id, message);
+    const project = Date.now() >= s.gentleUntil ? workProject(message) : null;
+    if (project) {
+      await memoryReady.current;
+      const current = memory.currentQuest();
+      setQuestOffer({ title: project });
+      const switchNote = current ? ` i'll pause "${current.title}" so you can pick it up later.` : '';
+      return answerDirectly(id, message, `want me to break "${project}" into a few small steps and keep track of your progress?${switchNote}`);
+    }
     // "what can you do?": from her real list of actions (help.ts), never made up by a model.
     if (asksForHelp(message)) {
       stageRef.current?.react('wave', true);
@@ -763,10 +990,15 @@ export function Companion() {
     const keepFirst = mustKeepFirst(message);
     if (picked.keep && keepFirst) {
       try {
-        const found = await picked.keep(message, memory.openTodos().map((t) => t.text), memory.data.facts.map((f) => f.text));
+        const found = await picked.keep(message, memory.openTodos().map((t) => t.text), memory.data.facts.map((f) => f.text), memory.currentQuest());
         if (found) {
           keptItems = memory.apply(found, new Date(), message);
           if (keptItems.length) saveMemory();
+          const questEvent = keptItems.find((item) => item.questEvent)?.questEvent;
+          if (questEvent) {
+            stageRef.current?.react('hop', true);
+            floatHearts(flight.x, flight.y - s.size * 0.4, stageRef.current?.pixelSize() ?? 0, questEvent === 'complete' ? 4 : 2);
+          }
           action = found.action ?? null; // "open figma", "search for …": her hands, below
           // Only what you actually asked for (actions.ts askedFor): "what time is it?" is not a battery check.
           if (action && !askedFor(action, message)) action = null;
@@ -800,7 +1032,7 @@ export function Companion() {
       try {
         const replying = picked.reply(req); // asked first, so a local model (one request at a time) answers first
         if (picked.keep && !keepFirst) {
-          picked.keep(message, memory.openTodos().map((t) => t.text), memory.data.facts.map((f) => f.text))
+          picked.keep(message, memory.openTodos().map((t) => t.text), memory.data.facts.map((f) => f.text), memory.currentQuest())
             .then((found) => {
               if (!found) return;
               if (memory.apply(quietPart(found), new Date(), message).length) saveMemory();
@@ -1510,6 +1742,13 @@ export function Companion() {
           <div className="confirm">
             <button type="button" className="yes" onClick={(e) => { e.stopPropagation(); confirm(true); }}>yes</button>
             <button type="button" onClick={(e) => { e.stopPropagation(); confirm(false); }}>no</button>
+          </div>
+        )}
+        {questOffer && !replying && !confirming && !pendingPlanRef.current && (
+          <div className="confirm">
+            {questOffer.outline && questOffer.steps && <button type="button" onClick={(e) => { e.stopPropagation(); openChat(); }}>revise plan</button>}
+            <button type="button" className="yes" onClick={(e) => { e.stopPropagation(); chooseQuest(true); }}>{questOffer.steps ? 'track these steps' : 'make it a quest'}</button>
+            <button type="button" onClick={(e) => { e.stopPropagation(); chooseQuest(false); }}>not now</button>
           </div>
         )}
         {helpline && !replying && (

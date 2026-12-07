@@ -153,6 +153,9 @@ It's charming, but much less clever.
 | Type and press Enter | answers, and sometimes waves, hops or comes closer |
 | "remind me in 20 minutes to stretch" | sets a reminder and confirms the time; when it's due she comes over and her bubble stays until you've seen it |
 | "note: …", "add … to my list", "i did …" | saves a note, adds a to-do, ticks it off |
+| "i'm working on my portfolio" | offers to turn it into a quest; if you say yes, she makes a short step list and tracks your progress |
+| "help me plan the doc", "what should we include?" | asks if essential context is missing, suggests an outline and ordered tasks, lets you revise them, then offers to track them as a quest |
+| "what's next?", "done with step 1", "pause my quest", "resume my quest" | shows the next step, marks progress, or pauses and resumes your current quest |
 | "open spotify", "go to github.com", "search for …" | opens it (asks you the first time for each app or website) |
 | "find the invoice i made last week", "where's my logo file?", "find my photos from yesterday" | searches your home folder (names first, then words inside files) and lists up to 5 matches, newest first, with **open** and **show** (in its folder) |
 | "open downloads", "open my documents folder", "open my mimi folder" | opens it. Downloads, Documents, Desktop, Pictures, Videos and your home folder directly (Music and Photos need the word *folder*: "open music" is the app); any other folder by name, or a list to pick from if there are several |
@@ -178,6 +181,8 @@ It's charming, but much less clever.
 | Move your cursor back and forth over her head (no click) | enjoys being petted: happy eyes, ear wiggles, hearts |
 | "let's play" / "wanna play tag?" | plays tag: she chases your cursor first; once she's caught it you're it, so click her to tag her back. A few tags make a game; `Esc` ends it early, and so does opening the chat or getting back to work |
 | Leave your computer | dozes off in her corner, and wakes up when you're back |
+
+Project planning uses the selected local or Cloudflare brain; her tiny brain can't reliably make an outline. Accepted quests save both the outline and tasks. Mimi suggests and tracks work but doesn't edit files.
 
 Her moods change through the day: livelier in the morning, sleepier late at night, a bit grumpy if you keep poking
 her. Clicks elsewhere on the screen go straight through to your other apps; only Mimi and her bubble catch the mouse.
@@ -219,7 +224,7 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   permission. Turn it off and she forgets which app you were in.
 - **Her chat** goes only to the language model on your own machine (Ollama, at `localhost`), or to her own little
   brain, unless you pick *Settings → Brain → Cloudflare* (below).
-- **What she remembers about you** (your name, what you told her, notes, to-dos, reminders) is a plain file,
+- **What she remembers about you** (your name, what you told her, notes, to-dos, reminders and quests) is a plain file,
   `memory.json`, in the app's data folder. Open it any time from Settings → Privacy & memory, or wipe it with
   **Forget everything**. Her mood, wants, position and your settings live in the same folder:
   `~/Library/Application Support/Mimi` on a Mac, `%APPDATA%\Mimi` on Windows. Delete it to give her a fresh start.
@@ -262,7 +267,7 @@ Mimi runs entirely on your computer and sends nothing anywhere.
 - **Cloudflare brain (optional):** if you choose *Settings → Brain → Cloudflare*, each message you send her goes to
   Cloudflare Workers AI (`llama-3.3-70b-instruct-fp8-fast`, listed with zero data retention) with your own key,
   **together with** her persona, your last few messages, what she remembers about you (name, facts, open to-dos,
-  upcoming reminders) and, if you turned it on, the name of the app you're in. That's how she can answer like
+  upcoming reminders, and your current quest, outline and steps) and, if you turned it on, the name of the app you're in. That's how she can answer like
   she knows you. The same key and encrypted storage are used as for hearing; *Remove key* switches her
   back to the local model.
 - **She only speaks up when it suits you:** never while you're typing, not late at night, at most a few times a day.

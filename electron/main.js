@@ -315,7 +315,7 @@ const memoryFile = () => join(app.getPath('userData'), 'memory.json');
 function looksLikeMemory(d) {
   if (!d || typeof d !== 'object' || Array.isArray(d) || d.version !== 1) return false;
   if (d.name !== undefined && typeof d.name !== 'string') return false;
-  return ['facts', 'notes', 'todos', 'reminders'].every((k) => d[k] === undefined || Array.isArray(d[k]));
+  return ['facts', 'notes', 'todos', 'reminders', 'quests'].every((k) => d[k] === undefined || Array.isArray(d[k]));
 }
 ipcMain.handle('mimi:memory-load', () => {
   if (!existsSync(memoryFile())) return null; // nothing remembered yet
@@ -365,7 +365,7 @@ async function forgetEverything() {
   send('memory-wiped');
 }
 function openMemoryFile() {
-  if (!existsSync(memoryFile())) writeFileSync(memoryFile(), JSON.stringify({ version: 1, facts: [], notes: [], todos: [], reminders: [] }, null, 2));
+  if (!existsSync(memoryFile())) writeFileSync(memoryFile(), JSON.stringify({ version: 1, facts: [], notes: [], todos: [], reminders: [], quests: [] }, null, 2));
   shell.openPath(memoryFile());
 }
 
@@ -1155,7 +1155,7 @@ async function smokeTest() {
     // 2. Settings and memory files in her data folder.
     setSetting('size', settings.size);
     check('settings file', existsSync(settingsFile()));
-    writeFileSync(memoryFile(), JSON.stringify({ version: 1, facts: [], notes: [], todos: [], reminders: [] }));
+    writeFileSync(memoryFile(), JSON.stringify({ version: 1, facts: [], notes: [], todos: [], reminders: [], quests: [] }));
     check('memory file', looksLikeMemory(JSON.parse(readFileSync(memoryFile(), 'utf8'))));
     // 3. The app watcher (macOS lsappinfo, Windows PowerShell): still running after a few seconds.
     watchApps();

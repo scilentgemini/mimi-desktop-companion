@@ -1,6 +1,6 @@
 import type { Mood } from './mood';
 import type { Drives } from './drives';
-import type { Extracted } from './memory';
+import type { Extracted, Quest } from './memory';
 
 // Her language engine, swappable (see docs/ARCHITECTURE.md). Whatever answers (her own tiny chat-brain, a local
 // model through Ollama, or a hosted model through an API), the rest of Mimi only sees this
@@ -56,7 +56,7 @@ export interface Engine {
   readonly streams: boolean;
   reply(req: ReplyRequest): Promise<Reply>;
   /** "Anything worth keeping in this message?" Engines that can't (her tiny brain) leave it out: nothing is kept. */
-  keep?(message: string, openTodos: string[], knownFacts: string[]): Promise<Extracted | null>;
+  keep?(message: string, openTodos: string[], knownFacts: string[], currentQuest?: Quest | null, history?: Turn[]): Promise<Extracted | null>;
   /** Say something first. Engines that can't leave it out (the body then uses a fixed line). */
   opener?(req: OpenerRequest): Promise<Reply>;
 }
