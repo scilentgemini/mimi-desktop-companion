@@ -1,8 +1,10 @@
 # How Mimi Desktop works
 
-Mimi is part of the **Mauveine Tech** family (she looks like a little white robot with a mauve visor, modelled in Blender). Who she is (and what Mauveine Tech is) is written once in `src/brain/identity.ts`; her persona is built from it. This
-project is her **desktop companion**: she hovers over your desktop, has moods and wants of her own, and talks with a
-local language model. Her **lab** (where her brains are trained, and her website at mimi.mauveine.tech) is a
+Mimi (**M**ostly **I**ntelligent, **M**ostly **I**n Charge) is the newest member of the **Mauveine Tech** family.
+Built in Blender as a rigged 3D character, she appears as a website guide, an Instagram co-face, and a desktop
+companion. Who she is (and what Mauveine Tech is) is written once in `src/brain/identity.ts`; her persona is built
+from it. This project implements her **desktop companion** role: she hovers over your desktop, has moods and wants of
+her own, and talks with a local language model. Her **lab** (where her brains are trained, and her website at mimi.mauveine.tech) is a
 separate project, `mimi`. This project carries its **own copy of her core** (brain, body, chat-brain runtime);
 improvements to her core are copied across by hand when wanted.
 
@@ -56,7 +58,6 @@ Keep everything self-contained: no absolute paths, no files read from outside th
 
 ## Model facts (from the Blender pipeline)
 - Bones: `root, torso, head, eyes_look, eyeL, eyeR, earL, earR, armL, armR`.
-- Clips: `blink, ear_wiggle, hop, idle, look_around, nod, point_left, point_right, settle, think, travel, wave`.
 - Morph targets: `blink_L/R, happy_L/R, wide_L/R`.
 
 ## Commands

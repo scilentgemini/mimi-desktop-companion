@@ -2,9 +2,10 @@
 
 [![Latest release](https://img.shields.io/github/v/release/scilentgemini/mimi-desktop-companion?include_prereleases&label=download&color=7e1d93)](https://github.com/scilentgemini/mimi-desktop-companion/releases)
 
-**Mimi** is part of the [Mauveine Tech](https://mauveine.tech) family: a little companion with a mauve visor.
-This app lets her live on your desktop: she hovers beside your windows, has moods and wants of her own, and you can
-chat with her.
+**Mimi** (**M**ostly **I**ntelligent, **M**ostly **I**n Charge) is the newest member of the
+[Mauveine Tech](https://mauveine.tech) family. Built in Blender as a rigged 3D character, she appears as a website
+guide, a co-face of Mauveine Tech on Instagram, and a desktop companion. This app is her desktop home: she hovers
+beside your windows, has moods and wants of her own, and you can chat with her.
 
 - 👀 **She notices you.** Her eyes follow your cursor anywhere on the screen. She greets you in the morning,
   welcomes you back after a break, and gently mentions it when it's getting late.
