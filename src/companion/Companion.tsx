@@ -324,7 +324,7 @@ export function Companion() {
     onWake: () => { stageRef.current?.react('ear_wiggle', true); stageRef.current?.express('wide', 600); },
     onPartial: (t) => setHearing(t),
     onHeard: (t) => {
-      if (t) act.current.sendText(t, true);
+      if (t) act.current.sendText(t);
       else act.current.say("hmm? i didn't catch that.", { force: true });
     },
     muted: () => !!window.speechSynthesis?.speaking, // never hear herself
@@ -463,6 +463,7 @@ export function Companion() {
     herLine.current = '';
     lastChatAt.current = 0;
     setSaid('');
+    setYouSaid('');
   };
 
   // --- Voice out ------------------------------------------------------------------------------------------
@@ -509,7 +510,6 @@ export function Companion() {
       clearTimeout(sayTimer.current);
       setChatOpen(false);
       setDraft('');
-      setYouSaid('');
       if (giveBack) desk.release();
     };
 
@@ -955,6 +955,7 @@ export function Companion() {
     clearTimeout(sayTimer.current);
     if (Date.now() - lastChatAt.current > FORGET_CHAT_MS) {
       history.current = [];
+      setSaid('');
       setYouSaid('');
     }
     // Answering something she said by herself: it becomes part of the conversation.
@@ -977,9 +978,9 @@ export function Companion() {
   };
 
   /** A message from you, typed or spoken: the same path either way (hands, memory, chat). */
-  const sendText = async (message: string, spoken = false) => {
+  const sendText = async (message: string) => {
     if (!message || replying) return;
-    setYouSaid(spoken ? message : '');
+    setYouSaid(message);
     clearTimeout(chatCloseTimer.current);
     clearTimeout(sayTimer.current); // a new message: whatever was about to fade is replaced anyway
     const id = ++talkRef.current;
@@ -1844,10 +1845,21 @@ export function Companion() {
         onClick={() => { if (!chatOpen && !replying && said) openChat(); }} // answer what she said
       >
         {welcoming ? <Welcome onDone={endWelcome} /> : offer ? <UpdateOffer key={`${offer.version}${offer.start ? '!' : ''}`} {...offer} onDone={endOffer} /> : <>
+        {chatOpen && (
+          <div className="chat-header" onClick={(e) => e.stopPropagation()}>
+            <span className="chat-title"><i aria-hidden="true" />mimi</span>
+            <button type="button" className="chat-close" onClick={() => closeChat()} aria-label="Close chat" title="Close chat">×</button>
+          </div>
+        )}
         {earState === 'loading' && !said && <p className="hint thinking">getting my ears ready…</p>}
         {earState === 'listening' && <p className="hint listening">listening… {hearing && <b>{hearing}</b>}</p>}
         {earState === 'transcribing' && <p className="hint thinking">…</p>}
-        {youSaid && earState !== 'listening' && <p className="hint you-said">you said: “{youSaid}”</p>}
+        {youSaid && earState !== 'listening' && (
+          <div className="user-message">
+            <span>you</span>
+            <p className="you-said">{youSaid}</p>
+          </div>
+        )}
         {(said || replying) && (
           <p className="said">
             {said}
