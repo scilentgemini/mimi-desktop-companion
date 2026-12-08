@@ -510,6 +510,9 @@ export function Companion() {
       clearTimeout(sayTimer.current);
       setChatOpen(false);
       setDraft('');
+      setSaid('');
+      setYouSaid('');
+      herLine.current = '';
       if (giveBack) desk.release();
     };
 
@@ -964,6 +967,10 @@ export function Companion() {
       setSaid(herLine.current);
       herLine.current = '';
     }
+    const lastUserMessage = [...history.current].reverse().find((turn) => turn.who === 'you');
+    const lastReply = [...history.current].reverse().find((turn) => turn.who === 'mimi');
+    setYouSaid(lastUserMessage?.text ?? '');
+    setSaid(lastReply?.text ?? '');
     lastChatAt.current = Date.now();
     s.lastTalkAt = Date.now();
     setChatOpen(true);
