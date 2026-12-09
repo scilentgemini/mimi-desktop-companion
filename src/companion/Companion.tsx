@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent, type RefObject } from 'react';
 import * as tf from '@tensorflow/tfjs';
 import { MimiView } from '../body/MimiView';
 import type { MimiStage } from '../body/stage';
@@ -13,7 +13,7 @@ import { pacedLoop } from '../body/paced';
 import { CRISIS_LINE, GENTLE_MS, HELPLINE_URL, INSULT_STREAK_MS, QUIET_AFTER, QUIET_MS, hurtLine, inCrisis, insultLevel, looksLikeRefusal, maskSwears, safeReply } from '../brain/care';
 import { asksForHelp, helpLine } from '../brain/help';
 import { offIdentity } from '../brain/identity';
-import { appOpenRequest, askedFor, askEveryTime, askLine, doingLine, permissionKey, privateBrowserRequest, quickCommand, resultLine, siteUrl, type Action } from '../brain/actions';
+import { appOpenRequest, askedFor, askEveryTime, askLine, doingLine, focusSessionMinutes, permissionKey, privateBrowserRequest, quickCommand, resultLine, siteUrl, type Action } from '../brain/actions';
 import { answerClock } from '../brain/moments';
 import { goodMoment, pickTopic } from '../brain/initiative';
 import { answerWhatImDoing, appNote, asksWhatImDoing, isQuietApp, kindOf, type CurrentApp } from '../brain/apps';
@@ -208,6 +208,7 @@ export function Companion() {
   const brain = useReplyBrain();
   const stageRef = useRef<MimiStage | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const focusTimerRef = useRef<HTMLDivElement>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const flight = useMemo(() => new Flight(...startPos()), []);
@@ -269,6 +270,7 @@ export function Companion() {
   const showThoughts = useRef(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [said, setSaid] = useState('');
+  const [focusSessionUntil, setFocusSessionUntil] = useState(0);
   // First launch: her bubble asks which brain you'd like (Welcome.tsx) and nothing else talks over it.
   const [welcoming, setWelcoming] = useState(false);
   const welcomingRef = useRef(false);
@@ -545,6 +547,7 @@ export function Companion() {
     setReplying(false);
     mimi.setBusy('reply', false);
     if (latest.current.chatOpen) scheduleChatClose();
+    if (focusEndPending.current) window.setTimeout(() => act.current.showFocusEnd(), 100);
   };
 
   const saveQuest = (id: number, plan: Pick<ProjectPlan, 'title' | 'steps'> & Partial<Pick<ProjectPlan, 'outline'>>, message: string | null) => {
@@ -1045,6 +1048,15 @@ export function Companion() {
       setQuestOffer(null);
       return hurtBy(id, message, rude);
     }
+    const focusMinutes = focusSessionMinutes(message);
+    if (focusMinutes !== null) {
+      const result = await desk.focusFor(focusMinutes);
+      if (!result.ok) return answerDirectly(id, message, `i couldn't start a focus session: ${result.error ?? 'please try again.'}`);
+      const duration = focusMinutes % 60 === 0
+        ? `${focusMinutes / 60} ${focusMinutes === 60 ? 'hour' : 'hours'}`
+        : `${focusMinutes} minutes`;
+      return answerDirectly(id, message, `got it. i'll keep quiet for ${duration} while you focus. reminders will still come through, and i'll let you know when time's up.`);
+    }
     const questAction = questCommand(message);
     if (questAction) {
       setPendingPlan(null);
@@ -1214,6 +1226,7 @@ export function Companion() {
       if (id === talkRef.current) {
         setReplying(false);
         if (latest.current.chatOpen) scheduleChatClose();
+        if (focusEndPending.current) window.setTimeout(() => act.current.showFocusEnd(), 100);
       }
       mimi.setBusy('reply', false);
     }
@@ -1500,10 +1513,19 @@ export function Companion() {
     ears.setWake(want).catch(earsFailed);
   };
 
-  const act = useRef({ setFound, setWorkWindows, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, scheduleChatClose, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing });
-  act.current = { setFound, setWorkWindows, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, scheduleChatClose, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, hearing: () => s.settings.hearing };
   const latest = useRef({ chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice });
   latest.current = { chatOpen, draft, replying, said, mood: mimi.moodView, notice: mimi.notice };
+  const focusEndPending = useRef(false);
+  const showFocusEnd = () => {
+    if (latest.current.replying) {
+      focusEndPending.current = true;
+      return;
+    }
+    focusEndPending.current = false;
+    act.current.say("your focus session's done. nice work.", { ms: 30_000, force: true });
+  };
+  const act = useRef({ setFound, setWorkWindows, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, scheduleChatClose, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, showFocusEnd, hearing: () => s.settings.hearing });
+  act.current = { setFound, setWorkWindows, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, scheduleChatClose, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, showFocusEnd, hearing: () => s.settings.hearing };
 
   // --- Grab & throw ------------------------------------------------------------------------------------------
   const down = (e: PointerEvent<HTMLDivElement>) => {
@@ -1595,6 +1617,13 @@ export function Companion() {
         const by = f.y - SIZE * 0.42 + f.bob;
         b.dataset.side = left ? 'left' : 'right';
         b.style.transform = `translate3d(${Math.max(8, Math.min(innerWidth - b.offsetWidth - 8, bx))}px, ${Math.max(8, Math.min(innerHeight - b.offsetHeight - 8, by))}px, 0)`;
+      }
+      const timer = focusTimerRef.current;
+      if (timer) {
+        const tx = f.x - timer.offsetWidth / 2;
+        const ty = f.y - SIZE * 0.5 + f.bob - timer.offsetHeight + SIZE * 0.1;
+        const timerY = Math.max(8, Math.min(innerHeight - timer.offsetHeight - 8, ty));
+        timer.style.transform = `translate3d(${Math.max(8, Math.min(innerWidth - timer.offsetWidth - 8, tx))}px, ${timerY}px, 0)`;
       }
       if (tag.playing) act.current.onTag(tag.step({ now: Date.now(), cursor: s.cursor, at: { x: f.x, y: f.y }, size: SIZE, screen: { w: innerWidth, h: innerHeight, pad: s.pad } }));
       act.current.onPet(petting.tick(Date.now()));
@@ -1707,6 +1736,10 @@ export function Companion() {
           stageRef.current?.react('nod', true);
         }
       }),
+      desk.onFocusTimer((untilMs) => {
+        setFocusSessionUntil(untilMs > Date.now() ? untilMs : 0);
+      }),
+      desk.onFocusEnded(() => act.current.showFocusEnd()),
       desk.onApp((a) => {
         if (!a) { s.app = null; return; }
         if (s.app?.name !== a.name) s.app = { name: a.name, kind: kindOf(a.name, a.id), since: Date.now() };
@@ -1831,6 +1864,7 @@ export function Companion() {
       <div ref={bodyRef} className="mimi-body" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
         <MimiView className="stage" onStage={onStage} onPoke={() => {}} dragSpin={false} />
       </div>
+      {focusSessionUntil > Date.now() && <FocusTimer until={focusSessionUntil} elementRef={focusTimerRef} />}
       {thoughts && <ThoughtsPanel t={thoughts} />}
       <div
         ref={bubbleRef}
@@ -1945,6 +1979,24 @@ export function Companion() {
         </>}
       </div>
     </>
+  );
+}
+
+function FocusTimer({ until, elementRef }: { until: number; elementRef: RefObject<HTMLDivElement | null> }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const seconds = Math.max(0, Math.ceil((until - now) / 1000));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remaining = `${hours ? `${hours}:` : ''}${String(hours ? minutes : Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  return (
+    <div ref={elementRef} className="focus-timer" role="timer" aria-label={`Focus session: ${remaining} remaining`}>
+      <span>focus</span><b>{remaining}</b>
+    </div>
   );
 }
 

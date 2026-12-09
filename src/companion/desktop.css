@@ -30,6 +30,15 @@ body { user-select: none; -webkit-font-smoothing: antialiased; }
 
 .mimi-body { position: fixed; left: 0; top: 0; width: 140px; height: 140px; /* SIZE_PX.small, her default (settings.ts) */ will-change: transform; touch-action: none; }
 .mimi-body .stage { width: 100%; height: 100%; }
+.focus-timer {
+  position: fixed; left: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: 7px 11px;
+  border: 1px solid color-mix(in srgb, var(--mauve) 48%, var(--line)); border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent); color: var(--ink);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.14); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  opacity: 1; pointer-events: none; will-change: transform;
+}
+.focus-timer span { color: var(--muted); font: 700 10px/1 var(--font); letter-spacing: .08em; text-transform: uppercase; }
+.focus-timer b { color: var(--mauve); font: 600 12px/1 var(--mono); }
 /* Landing dust (pixel style, see kickDust): under her, never catches the mouse. */
 #dust { position: fixed; inset: 0; pointer-events: none; }
 #dust i { position: absolute; opacity: 0; animation: dust 420ms steps(4, jump-none) both; }

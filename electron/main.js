@@ -224,6 +224,7 @@ ipcMain.on('mimi:ready', (e) => {
   if (e.sender !== win?.webContents) return;
   send('settings', settings);
   send('quiet', quietUntil);
+  send('focus-timer', focusSessionUntil);
   send('hidden', !!hiddenUntil);
   send('power', power);
   if (!settings.welcomed && !SMOKE) send('welcome'); // first launch: she asks which brain you'd like
@@ -1024,19 +1025,34 @@ ipcMain.handle('mimi:update-start', () => (updating ??= (async () => {
 
 // --- Quiet / hide for an hour (tray) --------------------------------------------------------------------------
 // For calls, screen sharing and presenting: things she can't detect on her own (a call in a browser looks like
-// browsing). Kept here, not in settings: an hour-long pause shouldn't survive a restart.
+// browsing). Kept here, not in settings: pauses shouldn't survive a restart.
 const HOUR = 60 * 60_000;
-let quietUntil = 0, hiddenUntil = 0, quietTimer = null, hideTimer = null;
+const MINUTE = 60_000;
+let quietUntil = 0, focusSessionUntil = 0, hiddenUntil = 0, quietTimer = null, hideTimer = null;
 const until = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 /** Quiet: she stays visible but doesn't start conversations, wander or fly over; reminders still show, in place. */
-function setQuiet(on) {
+function setQuiet(on, duration = HOUR, focusSession = false) {
   clearTimeout(quietTimer);
-  quietUntil = on ? Date.now() + HOUR : 0;
-  if (on) quietTimer = setTimeout(() => setQuiet(false), HOUR);
+  quietUntil = on ? Date.now() + duration : 0;
+  focusSessionUntil = on && focusSession ? quietUntil : 0;
+  if (on) quietTimer = setTimeout(() => {
+    setQuiet(false);
+    if (focusSession) send('focus-ended');
+  }, duration);
   send('quiet', quietUntil);
+  send('focus-timer', focusSessionUntil);
   trayMenu();
 }
+
+ipcMain.handle('mimi:focus-session', (e, minutes) => {
+  if (e.sender !== win?.webContents) return { ok: false, error: 'focus sessions are unavailable' };
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 240) {
+    return { ok: false, error: 'focus sessions must be between 1 and 240 minutes' };
+  }
+  setQuiet(true, minutes * MINUTE, true);
+  return { ok: true, until: quietUntil };
+});
 
 /** Hidden: her window is gone (and stops drawing). She comes back early for a reminder or when you call her. */
 function setHidden(on) {

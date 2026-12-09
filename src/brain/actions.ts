@@ -26,6 +26,28 @@ export type Action = { type: ActionType; target?: string; incognito?: boolean };
 
 const TARGETED: ActionType[] = ['open_app', 'open_website', 'web_search', 'find_file', 'quit_app'];
 
+/** A clear request for Quiet mode while focusing. No duration means a standard 25-minute session. */
+export function focusSessionMinutes(message: string): number | null {
+  const m = message.toLowerCase().trim().replace(/[.!?]+$/g, '').replace(/\s+/g, ' ');
+  const lead = String.raw`(?:(?:hey )?mimi[:,]?\s*)?(?:please\s+)?`;
+  const tail = String.raw`(?:\s+please)?`;
+  const duration = String.raw`(\d{1,3})\s*[- ]?\s*(minutes?|mins?|hours?|hrs?)`;
+  const requests = [
+    new RegExp(`^${lead}(?:give me|allow me|set aside|reserve)\\s+${duration}\\s+(?:(?:to|for)\\s+focus(?:\\s+time)?|(?:of\\s+)?focus(?:\\s+(?:time|session))?)${tail}$`),
+    new RegExp(`^${lead}(?:start|begin)\\s+(?:a\\s+)?${duration}\\s+focus(?:\\s+(?:session|mode|time))?${tail}$`),
+    new RegExp(`^${lead}(?:start|begin)\\s+(?:a\\s+)?focus(?:\\s+(?:session|mode|time))?\\s+for\\s+${duration}${tail}$`),
+    new RegExp(`^${lead}focus\\s+for\\s+${duration}${tail}$`),
+  ];
+  for (const request of requests) {
+    const match = m.match(request);
+    if (!match) continue;
+    const minutes = Number(match[1]) * (/^h/.test(match[2]) ? 60 : 1);
+    return minutes;
+  }
+  if (new RegExp(`^${lead}(?:start|begin)\\s+(?:a\\s+)?focus(?:\\s+(?:session|mode|time))?${tail}$`).test(m)) return 25;
+  return null;
+}
+
 /** Fixed commands, matched by code. Only whole, clear requests: "i love this song" is not "skip". */
 export function quickCommand(message: string): Action | null {
   const m = ` ${message.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9% ]/g, ' ').replace(/\s+/g, ' ').trim()} `;
