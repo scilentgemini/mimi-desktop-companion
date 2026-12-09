@@ -47,7 +47,7 @@ export type ReplyRequest = {
   signal?: AbortSignal;
 };
 
-/** Starting a conversation herself: what about, plus the same context as a reply. */
+/** A model-written conversation starter (not used for proactive messages). */
 export type OpenerRequest = { topic: string; state: InnerState; memory?: string; history: Turn[] };
 
 export interface Engine {
@@ -57,6 +57,5 @@ export interface Engine {
   reply(req: ReplyRequest): Promise<Reply>;
   /** "Anything worth keeping in this message?" Engines that can't (her tiny brain) leave it out: nothing is kept. */
   keep?(message: string, openTodos: string[], knownFacts: string[], currentQuest?: Quest | null, history?: Turn[]): Promise<Extracted | null>;
-  /** Say something first. Engines that can't leave it out (the body then uses a fixed line). */
   opener?(req: OpenerRequest): Promise<Reply>;
 }

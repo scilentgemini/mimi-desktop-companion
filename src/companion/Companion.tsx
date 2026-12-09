@@ -247,7 +247,6 @@ export function Companion() {
     cursorAt: 0, // when the cursor last moved
     lastTalkAt: Date.now(), // last time you two talked (either side started it): no chatter right after launch
     started: { day: '', n: 0 }, // conversations she started today
-    starting: false, // an opener is being written
     app: null as CurrentApp | null, // the app you're in (only with "Notice which app I'm using")
     quietUntil: 0, // "Quiet for 1 hour" (tray): until when
     hidden: false, // "Hide for 1 hour" (tray)
@@ -928,7 +927,7 @@ export function Companion() {
     const now = Date.now();
     if (now - s.sillyAt < SILLY_LINE_COOLDOWN_MS || Math.random() >= SILLY_LINE_CHANCE
       || quiet() || now < s.gentleUntil || s.hidden || s.locked || isQuietApp(s.app?.kind)
-      || chatOpen || replying || !!said || !!herLine.current || s.starting
+      || chatOpen || replying || !!said || !!herLine.current
       || welcomingRef.current || !!offerRef.current || !!pending.current || inviteRef.current || !!questOfferRef.current || !!pendingPlanRef.current
       || foundRef.current || helplineRef.current || now - s.lastTalkAt < 12_000) return;
     s.sillyAt = now;
@@ -1424,21 +1423,10 @@ export function Companion() {
   };
 
   /** She starts a conversation: a follow-up, a to-do, your name, or small talk (src/brain/initiative.ts). */
-  const startTalking = async () => {
+  const startTalking = () => {
     if (welcomingRef.current || offerRef.current) return; // she's asking something: no small talk on top of it
-    s.starting = true;
     const topic = pickTopic(memory, new Date(), s.app);
-    let line = topic.fallback;
-    const talker: Engine | undefined = engines[s.settings.brain];
-    if (talker?.opener) {
-      try {
-        const r = await talker.opener({ topic: topic.topic, state: innerState(), memory: memory.promptNote(), history: history.current });
-        if (r.text && r.text !== '…') { const safe = safeReply(r.text); if (!safe.crisis && !/^hmm, that's not/.test(safe.text)) line = offIdentity(safe.text) ?? safe.text; }
-      } catch {
-        // her model can't be reached: her fixed line is fine
-      }
-    }
-    s.starting = false;
+    const line = maskSwears(topic.line);
     const l = latest.current;
     if (l.chatOpen || l.replying || l.said) return; // you started talking meanwhile (or she's mid-line): yours wins
     if (topic.followUp) {
@@ -1798,7 +1786,7 @@ export function Companion() {
       // Waits only if you've been away 5+ minutes (or the screen is locked); then it greets you when you're back.
       if (memoryState.current.loaded && !s.locked && s.idle < AWAY_SEC && !l.replying) act.current.remind(now);
       // Speaking first: every 15 s she considers it (src/brain/initiative.ts decides).
-      if (n % 15 === 0 && !s.starting && memoryState.current.loaded) {
+      if (n % 15 === 0 && memoryState.current.loaded) {
         const today = new Date().toDateString();
         const ok = goodMoment({
           now, idleSec: s.idle, focus: s.focus, asleep: mood.asleep, locked: s.locked,
@@ -1810,7 +1798,7 @@ export function Companion() {
         // Or maybe she'd rather play (play.ts wantsToPlay: lonely, lively, you're right there and not busy).
         else if (!tag.playing && wantsToPlay({
           now, idleSec: s.idle, focus: s.focus, energy: mood.mood.energy, company: life.wants.drives.company,
-          asleep: mood.asleep, busy: l.chatOpen || l.replying || !!l.said || s.starting,
+          asleep: mood.asleep, busy: l.chatOpen || l.replying || !!l.said,
           quiet: isQuietApp(s.app?.kind) || now < s.quietUntil || now < s.gentleUntil || s.hidden, stayPut: s.settings.stayPut,
         })) act.current.invite();
       }

@@ -37,39 +37,39 @@ export function goodMoment(i: InitiativeInput, followUpDue: boolean): boolean {
   return Math.random() < chance;
 }
 
-export type Topic = { topic: string; fallback: string; followUp?: Fact };
+export type Topic = { line: string; followUp?: Fact };
 
-/** What to talk about, for her language model (`topic`), with a fixed line for when there's no model (`fallback`). */
+/** A fixed, grounded opener. Proactive messages never go through a language model. */
 export function pickTopic(memory: Memory, now = new Date(), app: CurrentApp | null = null): Topic {
   const followUp = memory.dueFollowUps(now.getTime())[0];
   if (followUp) {
-    return { topic: `ask how this went: "${followUp.text}"${followUp.when ? ` (${followUp.when})` : ''}`, fallback: 'hey, how did that thing go?', followUp };
+    return { line: `hey, how did "${followUp.text}" go?`, followUp };
   }
   const r = Math.random();
   const todos = memory.openTodos();
   if (todos.length && r < 0.2) {
     const t = todos[Math.floor(Math.random() * todos.length)];
-    return { topic: `gently ask whether they got to their to-do "${t.text}", without nagging`, fallback: `did you get to "${t.text}" yet? no pressure.` };
+    return { line: `did you get to "${t.text}" yet? no pressure.` };
   }
   if (!memory.data.name && r < 0.45) {
-    return { topic: 'you realise you never asked their name: ask it, in a friendly curious way', fallback: "hey, i never asked: what's your name?" };
+    return { line: "hey, i never asked: what's your name?" };
   }
   const facts = memory.data.facts;
   if (facts.length && r < 0.6) {
     const f = facts[Math.floor(Math.random() * facts.length)];
-    return { topic: `bring up something you remember about them and ask about it: "${f.text}"`, fallback: "i was just thinking about something you told me. how's it going?" };
+    return { line: `you mentioned "${f.text}". how's that going?` };
   }
   // After the facts, not before: checked first, the app's wider range (r < 0.75) took every roll the facts would
   // have had, and she never brought up anything you told her while you were in an app.
   const onApp = appTopic(app, now.getTime()); // "how's the coding going?" after a while in one app
-  if (onApp && r < 0.75) return onApp;
+  if (onApp && r < 0.75) return { line: onApp.fallback };
   const h = now.getHours();
   const part = h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening';
   const options: Topic[] = [
-    { topic: `ask how their ${part} is going`, fallback: `how's your ${part} going?` },
-    { topic: 'ask what they are working on, curious', fallback: 'whatcha working on?' },
-    { topic: 'say how you are feeling right now and ask how they feel', fallback: "i'm feeling chatty. how are you doing?" },
-    { topic: `it's ${now.toLocaleDateString('en-US', { weekday: 'long' }).toLowerCase()}: say something about the day and ask about theirs`, fallback: 'how is your day treating you?' },
+    { line: `how's your ${part} going?` },
+    { line: 'whatcha working on?' },
+    { line: "i'm feeling chatty. how are you doing?" },
+    { line: 'how is your day treating you?' },
   ];
   return options[Math.floor(Math.random() * options.length)];
 }

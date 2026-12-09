@@ -12,6 +12,15 @@ type Message = { role: string; content: string };
 const past = (history: ReplyRequest['history']): Message[] =>
   history.slice(-HISTORY).map((t) => ({ role: t.who === 'you' ? 'user' : 'assistant', content: t.text }));
 
+/** A model-written conversation starter. Proactive messages use fixed templates instead. */
+function openerMessages({ topic, state, memory, history }: OpenerRequest): Message[] {
+  return [
+    { role: 'system', content: `${PERSONA}\n\n${stateNote(state)}${memory ? `\n\n${memory}` : ''}` },
+    ...past(history),
+    { role: 'user', content: `(Your friend is at the computer but hasn't said anything. You start a little conversation: ${topic}. One short friendly line, ideally a question. Don't greet them like you just met.)` },
+  ];
+}
+
 /** What every model engine sees for a reply: persona, her state, her memory, what was just kept, the chat. */
 function replyMessages({ history, message, state, memory, kept }: ReplyRequest): Message[] {
   const justKept = kept?.length
@@ -21,15 +30,6 @@ function replyMessages({ history, message, state, memory, kept }: ReplyRequest):
     { role: 'system', content: `${PERSONA}\n\n${stateNote(state)}${memory ? `\n\n${memory}` : ''}${justKept}` },
     ...past(history),
     { role: 'user', content: message },
-  ];
-}
-
-/** She speaks first: same persona and memory, and an instruction instead of a message. */
-function openerMessages({ topic, state, memory, history }: OpenerRequest): Message[] {
-  return [
-    { role: 'system', content: `${PERSONA}\n\n${stateNote(state)}${memory ? `\n\n${memory}` : ''}` },
-    ...past(history),
-    { role: 'user', content: `(Your friend is at the computer but hasn't said anything. You start a little conversation: ${topic}. One short friendly line, ideally a question. Don't greet them like you just met.)` },
   ];
 }
 
@@ -56,7 +56,6 @@ export class OllamaEngine implements Engine {
     return this.chat(replyMessages(req));
   }
 
-  /** She speaks first: same persona and memory, and an instruction instead of a message. */
   async opener(req: OpenerRequest): Promise<Reply> {
     return this.chat(openerMessages(req));
   }
