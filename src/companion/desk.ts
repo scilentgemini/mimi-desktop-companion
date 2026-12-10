@@ -99,6 +99,8 @@ export type Desk = {
   onQuiet: On<number>;
   /** Start a bounded focus session (1–240 minutes) using Quiet mode; reminders still appear in place. */
   focusFor(minutes: number): Promise<{ ok: boolean; until?: number; error?: string }>;
+  /** End an active timed focus session; does not end ordinary Quiet mode. */
+  endFocusSession(): Promise<{ ok: boolean; error?: string }>;
   /** The current focus-session end time (ms), or 0 when there is no timed session. */
   onFocusTimer: On<number>;
   /** A timed focus session ended normally (not when Quiet was ended early). */
@@ -119,7 +121,7 @@ const stub: Desk = {
   openFile: async () => ({ ok: false }),
   screenNow: async () => ({ x: 0, y: 0, width: innerWidth, height: innerHeight, screens: [] }), ready: () => {}, onCursor: none, onActivity: none, onAway: none, onBack: none,
   onSummon: none, onCome: none, onBlur: none, onSettings: none, onApp: none, appNow: async () => null,
-  setClickable: () => {}, focus: () => {}, release: () => {}, showNow: () => {}, onQuiet: none, focusFor: async () => ({ ok: false, error: 'focus sessions need the desktop app' }), onFocusTimer: none, onFocusEnded: none, onPower: none,
+  setClickable: () => {}, focus: () => {}, release: () => {}, showNow: () => {}, onQuiet: none, focusFor: async () => ({ ok: false, error: 'focus sessions need the desktop app' }), endFocusSession: async () => ({ ok: false, error: 'focus sessions need the desktop app' }), onFocusTimer: none, onFocusEnded: none, onPower: none,
   act: async () => ({ ok: false, error: "i can't do that in a browser" }), allow: () => {},
   voiceStatus: async () => ({ ready: false }), voiceDownload: async () => ({ ok: false, error: 'no main process' }),
   voiceRead: async () => new Uint8Array(), micAccess: async () => false, cloudTranscribe: async () => { throw new Error('no main process'); },

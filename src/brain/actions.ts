@@ -48,6 +48,15 @@ export function focusSessionMinutes(message: string): number | null {
   return null;
 }
 
+/** Clear requests to end a timed focus session, kept distinct from ordinary Quiet mode. */
+export function focusSessionStopRequest(message: string): boolean {
+  const m = message.toLowerCase().trim().replace(/[.!?]+$/g, '').replace(/\s+/g, ' ');
+  const lead = String.raw`(?:(?:hey )?mimi[:,]?\s*)?(?:please\s+)?`;
+  const tail = String.raw`(?:\s+please)?`;
+  return new RegExp(`^${lead}(?:stop|end|cancel)\\s+(?:(?:my|the)\\s+)?focus(?:\\s+(?:session|timer|mode|time))?${tail}$`).test(m)
+    || new RegExp(`^${lead}stop\\s+focusing${tail}$`).test(m);
+}
+
 /** Fixed commands, matched by code. Only whole, clear requests: "i love this song" is not "skip". */
 export function quickCommand(message: string): Action | null {
   const m = ` ${message.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9% ]/g, ' ').replace(/\s+/g, ' ').trim()} `;

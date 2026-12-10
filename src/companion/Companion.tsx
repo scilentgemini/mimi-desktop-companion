@@ -13,7 +13,7 @@ import { pacedLoop } from '../body/paced';
 import { CRISIS_LINE, GENTLE_MS, HELPLINE_URL, INSULT_STREAK_MS, QUIET_AFTER, QUIET_MS, hurtLine, inCrisis, insultLevel, looksLikeRefusal, maskSwears, safeReply } from '../brain/care';
 import { asksForHelp, helpLine } from '../brain/help';
 import { offIdentity } from '../brain/identity';
-import { appOpenRequest, askedFor, askEveryTime, askLine, doingLine, focusSessionMinutes, permissionKey, privateBrowserRequest, quickCommand, resultLine, siteUrl, type Action } from '../brain/actions';
+import { appOpenRequest, askedFor, askEveryTime, askLine, doingLine, focusSessionMinutes, focusSessionStopRequest, permissionKey, privateBrowserRequest, quickCommand, resultLine, siteUrl, type Action } from '../brain/actions';
 import { answerClock } from '../brain/moments';
 import { goodMoment, pickTopic } from '../brain/initiative';
 import { answerWhatImDoing, appNote, asksWhatImDoing, isQuietApp, kindOf, type CurrentApp } from '../brain/apps';
@@ -1047,6 +1047,10 @@ export function Companion() {
       setPendingPlan(null);
       setQuestOffer(null);
       return hurtBy(id, message, rude);
+    }
+    if (focusSessionStopRequest(message)) {
+      const result = await desk.endFocusSession();
+      return answerDirectly(id, message, result.ok ? 'okay, focus session ended. you can ask me to start another whenever you like.' : `i couldn't end a focus session: ${result.error ?? 'please try again.'}`);
     }
     const focusMinutes = focusSessionMinutes(message);
     if (focusMinutes !== null) {

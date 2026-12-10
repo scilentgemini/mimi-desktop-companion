@@ -1054,6 +1054,13 @@ ipcMain.handle('mimi:focus-session', (e, minutes) => {
   return { ok: true, until: quietUntil };
 });
 
+ipcMain.handle('mimi:focus-session-stop', (e) => {
+  if (e.sender !== win?.webContents) return { ok: false, error: 'focus sessions are unavailable' };
+  if (!focusSessionUntil) return { ok: false, error: 'there is no focus session to end' };
+  setQuiet(false);
+  return { ok: true };
+});
+
 /** Hidden: her window is gone (and stops drawing). She comes back early for a reminder or when you call her. */
 function setHidden(on) {
   clearTimeout(hideTimer);

@@ -68,6 +68,7 @@ contextBridge.exposeInMainWorld('desk', {
   dev: (cmd) => ipcRenderer.invoke('mimi:dev', cmd), // test hook; does nothing in the built app
   onQuiet: listen('quiet'),
   focusFor: (minutes) => ipcRenderer.invoke('mimi:focus-session', minutes),
+  endFocusSession: () => ipcRenderer.invoke('mimi:focus-session-stop'),
   onFocusTimer: listen('focus-timer'),
   onFocusEnded: listen('focus-ended'),
   release: () => ipcRenderer.send('mimi:release'),
