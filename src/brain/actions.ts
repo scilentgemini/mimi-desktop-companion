@@ -93,15 +93,70 @@ export function privateBrowserRequest(message: string): Action | null {
   return browser ? { type: 'open_app', target: browser[1], incognito: true } : null;
 }
 
+// Real English words that happen to be 1 edit away from a command verb (e.g. "lunch" ↔ "launch", "oven" ↔ "open").
+const NOT_TYPO = new Set([
+  'oven', 'omen', 'oped', 'lunch', 'pen', 'one', 'plan', 'part', 'past', 'post', 'look', 'lack', 'lick', 'luck',
+  'mate', 'mile', 'mode', 'more', 'most', 'note', 'nose', 'pose', 'rose', 'spot', 'step', 'slap', 'slip', 'slot',
+  'slow', 'ship', 'shop', 'shot', 'suit', 'fine', 'fond', 'fund', 'kind', 'mind', 'wind', 'wine',
+]);
+
+/**
+ * Damerau-Levenshtein distance <= 1 for short command verbs (e.g. "oprn"/"opne"/"opn" → "open",
+ * "luanch" → "launch", "swich" → "switch", "clsoe" → "close"). Skips real English look-alikes
+ * and requires the first letter to match (or be swapped with the second) to avoid false triggers.
+ */
+export function isCloseVerb(word: string, targets: readonly string[]): boolean {
+  const w = word.toLowerCase();
+  if (NOT_TYPO.has(w)) return false;
+  for (const t of targets) {
+    if (w === t) return true;
+    if (t.length < 4 || Math.abs(w.length - t.length) > 1) continue;
+    const sameStart = w[0] === t[0] || (w.length >= 2 && w[0] === t[1] && w[1] === t[0]);
+    if (!sameStart) continue;
+    // Transposition of two adjacent letters (e.g. "opne" ↔ "open", "luanch" ↔ "launch").
+    if (w.length === t.length) {
+      let diffs = 0;
+      const pos: number[] = [];
+      for (let i = 0; i < w.length; i++) if (w[i] !== t[i]) { diffs++; pos.push(i); }
+      if (diffs === 1) return true;
+      if (diffs === 2 && pos[1] === pos[0] + 1 && w[pos[0]] === t[pos[1]] && w[pos[1]] === t[pos[0]]) return true;
+    } else {
+      // One insertion or deletion (e.g. "opn" ↔ "open", "openn" ↔ "open").
+      const [shorter, longer] = w.length < t.length ? [w, t] : [t, w];
+      let i = 0, j = 0, skipped = false;
+      while (i < shorter.length && j < longer.length) {
+        if (shorter[i] === longer[j]) { i++; j++; }
+        else if (skipped) break;
+        else { skipped = true; j++; }
+      }
+      if (i === shorter.length) return true;
+    }
+  }
+  return false;
+}
+
+const OPEN_VERBS = ['open', 'launch'] as const;
+const ACTION_VERBS = [
+  'open', 'launch', 'switch', 'focus', 'activate', 'bring', 'move', 'start', 'play', 'pause', 'resume',
+  'stop', 'skip', 'next', 'previous', 'turn', 'make', 'change', 'raise', 'lower', 'increase', 'decrease',
+  'mute', 'unmute', 'lock', 'empty', 'clear', 'clean', 'quit', 'close', 'exit', 'shut', 'kill', 'hide',
+  'show', 'minimize', 'minimise', 'visit', 'swap', 'toggle', 'sleep', 'find', 'search',
+] as const;
+
 /** Clear app-launch requests are actions even when the selected brain answers conversationally instead. */
 export function appOpenRequest(message: string): Action | null {
   const request = message.trim().replace(/[,.!?]+$/g, '')
     .replace(/(?:[\s,]+(?:for me|for you|please|now|thanks|thank you))+$/i, '').trim();
   const lead = String.raw`(?:(?:hey )?mimi[:,]?\s+)?(?:(?:can|could|would) you\s+|please\s+|i want (?:you to|to)\s+|i'd like (?:you to|to)\s+)*`;
-  const match = request.match(new RegExp(`^${lead}(?:open|launch|switch to)\\s+(.+?)$`, 'i'))
+  let match = request.match(new RegExp(`^${lead}(?:open|launch|switch to)\\s+(.+?)$`, 'i'))
     ?? request.match(new RegExp(`^${lead}(?:bring|move)\\s+(.+?)\\s+(?:to (?:the )?front|forward|to (?:the )?foreground)$`, 'i'))
     ?? request.match(new RegExp(`^${lead}(?:focus|activate)\\s+(.+?)$`, 'i'))
     ?? request.match(/^i want\s+(.+?)\s+open$/i);
+  // Catch a single-letter typo on the leading open/launch verb (e.g. "oprn edge", "opne chrome", "luanch brave").
+  if (!match) {
+    const typo = request.match(new RegExp(`^${lead}([a-z]{3,8})\\s+(.+?)$`, 'i'));
+    if (typo && isCloseVerb(typo[1], OPEN_VERBS)) match = [typo[0], typo[2]];
+  }
   if (!match) return null;
   let target = match[1].replace(/[,.!?]+$/g, '').trim();
   const explicitlyApp = /^(?:app|application)\s+/i.test(target) || /\s+(?:app|application)$/i.test(target);
@@ -321,10 +376,13 @@ export function askedFor(a: Action, message: string, recentMessages: string[] = 
   const m = message.toLowerCase();
   const says = (re: RegExp) => re.test(m);
   const actionWords = /\b(open|launch|switch to|focus|activate|bring|move|start|play|pause|resume|stop|skip|next|previous|turn|put|make|change|set|raise|lower|increase|decrease|mute|unmute|lock|empty|clear|clean|quit|close|exit|shut|kill|hide|show|minimi[sz]e|get|pull up|look up|take me|go to|visit)\b/;
+  const leadWord = m.replace(/^(?:(?:hey )?mimi[:,]?\s*)?(?:please\s+)?/, '').match(/^([a-z]+)/)?.[1] ?? '';
+  const hasCloseActionWord = m.split(/[^a-z]+/).some((w) => w.length >= 3 && isCloseVerb(w, ACTION_VERBS));
   const directRequest = /^(?:(?:hey )?mimi[:,]?\s*)?(?:please\s+)?(?:open|launch|switch|focus|activate|bring|move|start|play|pause|resume|stop|skip|next|previous|turn|put|make|change|set|raise|lower|increase|decrease|mute|unmute|lock|empty|clear|clean|quit|close|exit|shut|kill|hide|show|minimi[sz]e|get|pull up|look up|take me|go to|visit)\b/.test(m)
-    || (/\b(?:can|could|would) (?:you|we)\b/.test(m) && actionWords.test(m))
-    || (/\b(?:i want|i'd like|i need) you to\b/.test(m) && actionWords.test(m))
-    || (/\b(?:let's|lets|let us)\b/.test(m) && actionWords.test(m))
+    || (leadWord.length >= 3 && isCloseVerb(leadWord, ACTION_VERBS))
+    || (/\b(?:can|could|would) (?:you|we)\b/.test(m) && (actionWords.test(m) || hasCloseActionWord))
+    || (/\b(?:i want|i'd like|i need) you to\b/.test(m) && (actionWords.test(m) || hasCloseActionWord))
+    || (/\b(?:let's|lets|let us)\b/.test(m) && (actionWords.test(m) || hasCloseActionWord))
     || (/\b(?:can|could|would) (?:this|that|it) be\b/.test(m) && says(/\b(quieter|softer|louder|darker|lighter)\b/));
   switch (a.type) {
     case 'web_search': return says(/\b(search|look(ing)? ?(it |that |this )?up|google|duckduckgo|find (me|out)|browse)\b/);

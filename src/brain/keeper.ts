@@ -1,5 +1,5 @@
 import type { Extracted, Quest } from './memory';
-import { ACTION_TYPES, normalizeAction } from './actions';
+import { ACTION_TYPES, isCloseVerb, normalizeAction } from './actions';
 
 // "Is there something in this message worth keeping?" Asked of the language model as a fixed JSON form before she
 // replies. Small models are far more reliable at filling a form than at deciding to call a tool: tested on 12
@@ -87,9 +87,13 @@ export function looksLikeKeeping(message: string): boolean {
  * at once and facts ("my cat is called pixel") are kept quietly alongside (~1.3 s sooner on Cloudflare).
  * When unsure it says yes: a slower honest answer beats a fast wrong "i'll remember that".
  */
+const KEEP_TYPO_VERBS = ['open', 'launch', 'close', 'quit', 'switch', 'change', 'find', 'search', 'play', 'pause', 'mute', 'lock', 'sleep', 'remind'] as const;
+
 export function mustKeepFirst(message: string): boolean {
   const m = message.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9 -]/g, ' ').replace(/\s+/g, ' ').trim();
+  const leadWord = m.replace(/^(?:(?:hey )?mimi )?(?:please )?/, '').split(' ')[0] ?? '';
   return looksLikeKeeping(message)
+    || (leadWord.length >= 3 && isCloseVerb(leadWord, KEEP_TYPO_VERBS))
     || /\b(remind|reminder|remember|note|notes|todo|to do|to-do|list|forget|done|finished|did|completed|sent|submitted|name|im called|i am called|quest|step|steps)\b/.test(m)
     || /\b(whats|what is)( currently)? playing\b|\b(what|which) (song|track|music) is (playing|this)\b|\b(what is the )?(song|track|music) title\b/.test(m)
     || /^(hi |hey |hello )?(mimi )?(im|i am) [a-z]+$/.test(m) // "hi, i'm sam"
