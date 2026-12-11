@@ -9,6 +9,8 @@ const HELP: Record<ActionType, string> = {
   find_file: 'find files and folders',
   play_pause: 'control music and volume', next_track: 'control music and volume', previous_track: 'control music and volume',
   volume_up: 'control music and volume', volume_down: 'control music and volume', mute: 'control music and volume',
+  switch_speaker: 'switch speakers and mics', switch_mic: 'switch speakers and mics', switch_audio: 'switch speakers and mics',
+  audio_info: 'audio devices',
   music_reaction: 'check for music and dance',
   now_playing: 'music',
   lock_screen: 'lock or sleep your computer', screen_off: 'lock or sleep your computer', sleep: 'lock or sleep your computer',
@@ -20,7 +22,7 @@ const HELP: Record<ActionType, string> = {
   online: 'internet', memory: 'memory', cpu: 'cpu', os_info: 'system info', uptime: 'system info',
 };
 // Answers to questions (said as "tell you about …"); the rest are things she does.
-const TELLS: ActionType[] = ['battery', 'disk_space', 'storage', 'online', 'memory', 'cpu', 'os_info', 'uptime', 'now_playing'];
+const TELLS: ActionType[] = ['battery', 'disk_space', 'storage', 'online', 'memory', 'cpu', 'os_info', 'uptime', 'now_playing', 'audio_info'];
 
 const list = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
 

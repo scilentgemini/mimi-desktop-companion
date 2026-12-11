@@ -13,6 +13,7 @@ import type { FileQuery, FoundFile, KnownFolder } from '../brain/files';
 export type Activity = { idle: number; focus: number };
 export type Rect = { x: number; y: number; width: number; height: number };
 export type AppWindow = QuestWorkspace & { id: string };
+export type AudioDevice = { id: string; name: string; kind: 'output' | 'input'; isDefault: boolean; hint: string };
 
 export type Desk = {
   platform: string;
@@ -29,6 +30,10 @@ export type Desk = {
   listAppWindows(): Promise<{ ok: boolean; windows?: AppWindow[]; error?: string }>;
   /** Focus a window from the latest list; main revalidates the choice before acting. */
   focusAppWindow(id: string): Promise<{ ok: boolean; windowSelected?: boolean; error?: string }>;
+  /** List active speakers/headphones and microphones (raw OS IDs stay in main behind short-lived tokens). */
+  listAudioDevices(): Promise<{ ok: boolean; devices?: AudioDevice[]; error?: string }>;
+  /** Switch the system's default speaker or microphone to a device from the latest list. */
+  switchAudioDevice(id: string): Promise<{ ok: boolean; device?: { name: string; kind: 'output' | 'input' }; openedSettings?: boolean; error?: string }>;
   /** Open (or show in its folder) the n-th file of the latest list. Programs are always only shown. */
   /** Open one of the standard folders (Downloads, Documents, …). */
   openKnownFolder(name: KnownFolder): Promise<{ ok: boolean; error?: string }>;
@@ -117,6 +122,8 @@ const stub: Desk = {
   findFiles: async () => ({ error: 'no computer to search here' }),
   listAppWindows: async () => ({ ok: false, error: "i can't find app windows in a browser" }),
   focusAppWindow: async () => ({ ok: false, error: "i can't switch app windows in a browser" }),
+  listAudioDevices: async () => ({ ok: false, error: "i can't check audio devices in a browser" }),
+  switchAudioDevice: async () => ({ ok: false, error: "i can't switch audio devices in a browser" }),
   openKnownFolder: async () => ({ ok: false }),
   openFile: async () => ({ ok: false }),
   screenNow: async () => ({ x: 0, y: 0, width: innerWidth, height: innerHeight, screens: [] }), ready: () => {}, onCursor: none, onActivity: none, onAway: none, onBack: none,

@@ -17,6 +17,7 @@ export const ACTION_TYPES = [
   'open_app', 'open_website', 'web_search', 'find_file',
   'play_pause', 'next_track', 'previous_track',
   'volume_up', 'volume_down', 'mute', 'battery', 'music_reaction', 'now_playing',
+  'switch_speaker', 'switch_mic', 'switch_audio', 'audio_info',
   // The computer itself (electron/system.js): controls, then quick answers.
   'lock_screen', 'screen_off', 'sleep', 'dark_mode', 'light_mode', 'switch_theme', 'empty_trash', 'quit_app', 'show_desktop',
   'storage', 'disk_space', 'online', 'memory', 'cpu', 'os_info', 'uptime',
@@ -25,6 +26,8 @@ export type ActionType = (typeof ACTION_TYPES)[number];
 export type Action = { type: ActionType; target?: string; incognito?: boolean };
 
 const TARGETED: ActionType[] = ['open_app', 'open_website', 'web_search', 'find_file', 'quit_app'];
+// Actions that accept an optional target (empty/omitted means "be smart: toggle or show the picker").
+const OPTIONAL_TARGETED: ActionType[] = ['switch_speaker', 'switch_mic', 'switch_audio', 'audio_info'];
 
 /** A clear request for Quiet mode while focusing. No duration means a standard 25-minute session. */
 export function focusSessionMinutes(message: string): number | null {
@@ -72,7 +75,7 @@ export function quickCommand(message: string): Action | null {
     [/ (how much battery|battery (level|left|status)|whats my battery|hows my battery|am i charging)/, 'battery'],
   ];
   for (const [re, type] of rules) if (re.test(m)) return { type };
-  return systemCommand(m, please);
+  return systemCommand(m, please) ?? audioCommand(m, please);
 }
 
 /** Explicit private-window requests use code so they work even when the selected brain cannot return actions. */
@@ -160,6 +163,55 @@ function systemCommand(m: string, please: string): Action | null {
   // "quit spotify", "close zoom": a running app, by the name you use (main finds it among open apps).
   const quit = m.match(new RegExp(`^ ${please}(quit|close|exit|shut down|kill) (the app |the program |app )?(.+?)( app| application| program)?( please| for me)? $`));
   if (quit && !NOT_APPS.test(quit[3]) && quit[3].length <= 40) return { type: 'quit_app', target: quit[3] };
+  return null;
+}
+
+/** Audio device queries and switches, including vague phrases like "switch my speaker" or "use my monitor". */
+function audioCommand(m: string, please: string): Action | null {
+  // Read-only status / list queries.
+  if (/ (what|which) (speaker|speakers|audio output|sound output|output device|headphones) (am i (using|on)|is (active|selected|on|default|being used))| (list|show( me)?) (all )?(my )?(speakers|audio outputs?|output devices) /.test(m)) {
+    return { type: 'audio_info', target: 'output' };
+  }
+  if (/ (what|which) (mic|microphone|audio input|input device) (am i (using|on)|is (active|selected|on|default|being used))| (list|show( me)?) (all )?(my )?(mics|microphones|audio inputs?|input devices) /.test(m)) {
+    return { type: 'audio_info', target: 'input' };
+  }
+  if (/ (what|which) (audio|sound) (device|devices) (am i (using|on)|do i have|are (connected|available|active))| (list|show( me)?) (all )?(my )?(audio|sound) devices| audio (status|info|devices) /.test(m)) {
+    return { type: 'audio_info' };
+  }
+
+  const cleanTarget = (raw?: string) => {
+    const t = (raw ?? '').replace(/\b(please|for me|right now|now|instead)\b/g, '').replace(/\s+/g, ' ').trim();
+    return t && t.length <= 60 ? t : undefined;
+  };
+
+  // Explicit mic switch: "switch my mic", "change microphone to yeti", "use my headset mic".
+  const micTo = m.match(new RegExp(`^ ${please}(?:switch|change|swap|toggle|set|move|put) (?:my |the )?(?:mic|microphone|audio input|sound input|input device|input)(?: device)?(?: (?:to|over to) (.+?))?(?: please| for me| now)? $`));
+  if (micTo) return { type: 'switch_mic', target: cleanTarget(micTo[1]) };
+  const useMic = m.match(new RegExp(`^ ${please}(?:use|switch to|pick) (?:my |the )?(.+?) (?:mic|microphone)(?: please| for me| now)? $`));
+  if (useMic) return { type: 'switch_mic', target: cleanTarget(useMic[1]) };
+  if (/ (wrong (mic|microphone|input)|cant hear me.*(mic|microphone)|swap my mic|change my mic) /.test(m)) {
+    return { type: 'switch_mic' };
+  }
+
+  // Explicit speaker/output switch: "switch my speaker", "change output to monitor", "put sound on my headphones".
+  const spkTo = m.match(new RegExp(`^ ${please}(?:switch|change|swap|toggle|set|move|put) (?:my |the )?(?:speaker|speakers|audio output|sound output|output device|output|playback)(?: device)?(?: (?:to|over to|on|onto) (.+?))?(?: please| for me| now)? $`));
+  if (spkTo) return { type: 'switch_speaker', target: cleanTarget(spkTo[1]) };
+  const soundOn = m.match(new RegExp(`^ ${please}(?:put|send|play|route|move|switch) (?:the |my )?(?:sound|audio) (?:to|over to|on|onto|through) (?:my |the )?(.+?)(?: please| for me| now)? $`));
+  if (soundOn) return { type: 'switch_speaker', target: cleanTarget(soundOn[1]) };
+  const useSpk = m.match(new RegExp(`^ ${please}(?:use|switch to|switch over to) (?:my |the )?((?:.* )?(?:speakers?|headphones?|earphones?|earbuds?|airpods?|headset|monitor|screen|display|tv|hdmi|bluetooth|realtek)(?: .*)?)(?: please| for me| now)? $`));
+  if (useSpk && !/\b(mic|microphone)\b/.test(useSpk[1])) {
+    return { type: 'switch_speaker', target: cleanTarget(useSpk[1]) };
+  }
+  if (/ (sound|audio) is coming (out of|from) the wrong| wrong (speaker|speakers|output)| cant hear (anything )?(from|in|on|through) (my |the )?(headphones?|earbuds?|airpods?|speakers?|monitor) /.test(m)) {
+    const hint = m.match(/(headphones?|earbuds?|airpods?|speakers?|monitor|headset)/)?.[1];
+    return { type: 'switch_speaker', target: cleanTarget(hint) };
+  }
+
+  // Completely vague audio switch: "switch my audio", "change sound device", "switch audio to ...".
+  const audioTo = m.match(new RegExp(`^ ${please}(?:switch|change|swap|toggle|pick|choose) (?:my |the )?(?:audio|sound)(?: device| source)?(?: (?:to|over to) (.+?))?(?: please| for me| now)? $`));
+  if (audioTo) return { type: 'switch_audio', target: cleanTarget(audioTo[1]) };
+  if (/ (wrong (audio|sound)( device)?|fix my (audio|sound)) /.test(m)) return { type: 'switch_audio' };
+
   return null;
 }
 
@@ -300,6 +352,14 @@ export function askedFor(a: Action, message: string, recentMessages: string[] = 
     case 'os_info': return says(/\b(os|operating system)\b|\bwhat version (of |is )?(windows|macos|mac os|linux|my computer|my mac|my laptop)|\bwhat version is my (computer|mac|macbook|laptop|pc) running/);
     case 'uptime': return says(/\buptime\b|\bhow long\b.*\b(computer|mac|macbook|laptop|pc|machine)\b|\b(computer|mac|macbook|laptop|pc|machine)\b.*\b(been on|running|booted|started)\b/);
     case 'music_reaction': return says(/\b(dance|groove|react)\b/) && says(/\b(music|song|track)\b/) && !says(/\bdo you (dance|groove|react)\b/);
+    case 'switch_speaker':
+      return says(/\b(audio|sound|speaker|speakers|headphone|headphones|earbud|earbuds|airpod|airpods|headset|monitor|screen|display|tv|hdmi|bluetooth|output|playback|hear|device)\b/);
+    case 'switch_mic':
+      return says(/\b(mic|microphone|input|voice|hear me|headset|audio|device)\b/);
+    case 'switch_audio':
+      return says(/\b(audio|sound|speaker|speakers|headphone|headphones|earbud|earbuds|airpod|airpods|headset|mic|microphone|output|input|monitor|bluetooth|hear|device)\b/);
+    case 'audio_info':
+      return says(/\b(audio|sound|speaker|speakers|headphone|headphones|mic|microphone|output|input|device|devices)\b/);
     case 'now_playing':
       return says(/\b(whats|what is)( currently)? playing\b/)
         || (says(/\b(what|which|name|identify|tell me)\b/) && says(/\b(song|track|music|title|artist)\b/) && says(/\b(playing|current|right now|at the moment)\b/));
@@ -319,6 +379,10 @@ export function normalizeAction(raw: unknown): Action | null {
   const o = (raw ?? {}) as Record<string, unknown>;
   const type = ACTION_TYPES.find((t) => t === o.type);
   if (!type) return null;
+  if (OPTIONAL_TARGETED.includes(type)) {
+    const target = typeof o.target === 'string' ? o.target.replace(/\p{Cc}/gu, '').trim().slice(0, 80) : '';
+    return target ? { type, target } : { type };
+  }
   if (!TARGETED.includes(type)) return { type };
   const target = typeof o.target === 'string' ? o.target.replace(/\p{Cc}/gu, '').trim().slice(0, 120) : '';
   if (!target) return null; // "open" without saying what: nothing to do

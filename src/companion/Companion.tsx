@@ -18,7 +18,8 @@ import { answerClock } from '../brain/moments';
 import { goodMoment, pickTopic } from '../brain/initiative';
 import { answerWhatImDoing, appNote, asksWhatImDoing, isQuietApp, kindOf, type CurrentApp } from '../brain/apps';
 import type { Turn } from '../brain/engine';
-import { desk, type AppWindow, type Rect } from './desk';
+import { desk, type AppWindow, type AudioDevice, type Rect } from './desk';
+import { audioInfoLine, pickAudioFromText, resolveAudioSwitch } from '../brain/audio';
 import { Flight } from './flight';
 import { Welcome } from './Welcome';
 import { UpdateOffer } from './UpdateOffer';
@@ -385,6 +386,9 @@ export function Companion() {
   const [workWindows, setWorkWindowsState] = useState<WorkWindowPrompt | null>(null);
   const workWindowsRef = useRef<WorkWindowPrompt | null>(null);
   const setWorkWindows = (prompt: WorkWindowPrompt | null) => { workWindowsRef.current = prompt; setWorkWindowsState(prompt); };
+  const [audioPicker, setAudioPickerState] = useState<AudioDevice[] | null>(null);
+  const audioPickerRef = useRef<AudioDevice[] | null>(null);
+  const setAudioPicker = (devices: AudioDevice[] | null) => { audioPickerRef.current = devices; setAudioPickerState(devices); };
   // A message about hurting yourself: a "find a helpline" button under her answer until you move on.
   const [helpline, setHelpline] = useState(false);
   const helplineRef = useRef(false);
@@ -459,6 +463,7 @@ export function Companion() {
   const forgetChat = () => {
     setFound(null);
     setWorkWindows(null);
+    setAudioPicker(null);
     talkRef.current++; // a reply still being written is abandoned
     history.current = [];
     herLine.current = '';
@@ -499,7 +504,7 @@ export function Companion() {
   const fadeLater = (text: string) => {
     clearTimeout(sayTimer.current);
     sayTimer.current = window.setTimeout(() => {
-      if (latest.current.chatOpen || pending.current || inviteRef.current || questOfferRef.current || pendingPlanRef.current || foundRef.current || workWindowsRef.current || helplineRef.current) return; // you opened the chat, or she's asking yes/no
+      if (latest.current.chatOpen || pending.current || inviteRef.current || questOfferRef.current || pendingPlanRef.current || foundRef.current || workWindowsRef.current || audioPickerRef.current || helplineRef.current) return; // you opened the chat, or she's asking yes/no
       setSaid('');
       setYouSaid('');
       herLine.current = '';
@@ -523,7 +528,7 @@ export function Companion() {
         const l = latest.current;
         if (!l.chatOpen || l.draft.trim() || l.replying
           || pending.current || inviteRef.current || questOfferRef.current || pendingPlanRef.current
-          || foundRef.current || workWindowsRef.current || helplineRef.current) return;
+          || foundRef.current || workWindowsRef.current || audioPickerRef.current || helplineRef.current) return;
         closeChat();
       }, CHAT_IDLE_CLOSE_MS);
     };
@@ -724,6 +729,71 @@ export function Companion() {
     herLine.current = '';
   };
 
+  /** Switch to a speaker or microphone chosen from Mimi's bubble picker (by click or typed follow-up). */
+  const chooseAudioDevice = async (device: AudioDevice, userMessage: string | null = null) => {
+    setAudioPicker(null);
+    const id = ++talkRef.current;
+    setReplying(true);
+    mimi.setBusy('reply', true);
+    if (device.isDefault) {
+      stageRef.current?.react('nod', true);
+      return answerDirectly(id, userMessage, `you're already using ${device.name}!`);
+    }
+    const r = await desk.switchAudioDevice(device.id);
+    if (id !== talkRef.current) return;
+    if (!r.ok) {
+      stageRef.current?.react('look_around', true);
+      return answerDirectly(id, userMessage, r.openedSettings ? (r.error ?? 'opened sound settings for you.') : `hmm, ${r.error ?? "i couldn't switch audio devices"}.`);
+    }
+    stageRef.current?.react('nod', true);
+    const label = device.kind === 'input' ? 'microphone' : 'speakers';
+    return answerDirectly(id, userMessage, `switched ${label} to ${device.name}!`);
+  };
+
+  const cancelAudioPicker = () => {
+    setAudioPicker(null);
+    setSaid('');
+    setYouSaid('');
+    herLine.current = '';
+  };
+
+  /** Handle speaker/mic status and switching — including vague requests (auto-toggle for 2, picker for 3+ or ambiguous). */
+  const handleAudioAction = async (id: number, message: string, a: Action, alsoSaid: string[] = []) => {
+    stageRef.current?.react('look_around', true);
+    const listed = await desk.listAudioDevices();
+    if (id !== talkRef.current) return;
+    if (!listed.ok) {
+      return answerDirectly(id, message, [`hmm, ${listed.error ?? "i couldn't check your audio devices"}.`, ...alsoSaid].join(' '));
+    }
+    const devices = listed.devices ?? [];
+    if (a.type === 'audio_info') {
+      stageRef.current?.react('nod', true);
+      return answerDirectly(id, message, [audioInfoLine(devices, a.target), ...alsoSaid].join(' '));
+    }
+    const kind = a.type === 'switch_speaker' ? 'output' : a.type === 'switch_mic' ? 'input' : 'any';
+    const res = resolveAudioSwitch(devices, kind, a.target);
+    if (res.mode === 'say') {
+      stageRef.current?.react('nod', true);
+      return answerDirectly(id, message, [res.text, ...alsoSaid].join(' '));
+    }
+    if (res.mode === 'pick') {
+      setAudioPicker(res.devices);
+      return answerDirectly(id, message, [res.prompt, ...alsoSaid].join(' '));
+    }
+    const switched = await desk.switchAudioDevice(res.device.id);
+    if (id !== talkRef.current) return;
+    if (!switched.ok) {
+      stageRef.current?.react('look_around', true);
+      const errText = switched.openedSettings
+        ? (switched.error ?? 'opened sound settings for you.')
+        : `hmm, ${switched.error ?? "i couldn't switch audio devices"}.`;
+      return answerDirectly(id, message, [errText, ...alsoSaid].join(' '));
+    }
+    stageRef.current?.react('nod', true);
+    const label = res.device.kind === 'input' ? 'microphone' : 'speakers';
+    return answerDirectly(id, message, [`switched ${label} to ${res.device.name}!`, ...alsoSaid].join(' '));
+  };
+
   const chooseQuest = (yes: boolean) => {
     const offer = questOfferRef.current;
     if (!offer) return;
@@ -780,6 +850,9 @@ export function Companion() {
   /** A command from you: battery answered, harmless things done, a new app or website asked about first. */
   const doAction = async (id: number, message: string, a: Action, alsoSaid: string[] = []) => {
     if (a.type === 'find_file') return findFor(id, message, a.target ?? message);
+    if (a.type === 'switch_speaker' || a.type === 'switch_mic' || a.type === 'switch_audio' || a.type === 'audio_info') {
+      return handleAudioAction(id, message, a, alsoSaid);
+    }
     const folder = a.type === 'open_app' && a.target ? folderRequest(`open ${a.target}`) : null; // her model said "open the mimi folder" as an app
     if (folder) return openFolder(id, message, folder);
     let text: string;
@@ -810,7 +883,9 @@ export function Companion() {
     const r = await desk.findFiles(q);
     if (id !== talkRef.current) return; // you moved on
     if (r.error) return answerDirectly(id, message, `hmm, i couldn't search: ${r.error}.`);
-    if (r.off) return answerDirectly(id, message, "i can't search: spotlight isn't indexing your mac. it's in system settings → spotlight.");
+    if (r.off) return answerDirectly(id, message, desk.platform === 'win32'
+      ? "i can't search: Windows Search indexing is turned off."
+      : "i can't search: spotlight isn't indexing your mac. it's in system settings → spotlight.");
     const list = r.files ?? [];
     setFound(list.length ? list : null);
     stageRef.current?.react(list.length ? 'nod' : 'look_around', true);
@@ -842,7 +917,9 @@ export function Companion() {
     const r = await desk.findFiles({ words: [req.name], kind: 'folder', from: null, to: null });
     if (id !== talkRef.current) return;
     if (r.error) return answerDirectly(id, message, `hmm, i couldn't search: ${r.error}.`);
-    if (r.off) return answerDirectly(id, message, "i can't search: spotlight isn't indexing your mac. it's in system settings → spotlight.");
+    if (r.off) return answerDirectly(id, message, desk.platform === 'win32'
+      ? "i can't search: Windows Search indexing is turned off."
+      : "i can't search: spotlight isn't indexing your mac. it's in system settings → spotlight.");
     const list = r.files ?? [];
     const exact = list.flatMap((f, i) => (f.name.toLowerCase() === req.name.toLowerCase() ? [i] : []));
     if (exact.length === 1) {
@@ -1034,8 +1111,20 @@ export function Companion() {
       if (/^(yes|yeah|yep|sure|ok|okay|lets go|let's go|why not|please)\b/i.test(message)) return playYes(id, message);
       if (/^(no|nope|nah|not now|later|maybe later|im busy|i'm busy)\b/i.test(message)) return answerDirectly(id, message, 'okay, maybe later!');
     }
+    // Answering Mimi's audio device picker by typing a number ("2") or a device hint ("monitor", "hp", "cancel").
+    if (audioPickerRef.current) {
+      const devices = audioPickerRef.current;
+      if (/^(no|nope|nah|cancel|never ?mind|stop)$/i.test(message.trim())) {
+        setAudioPicker(null);
+        return answerDirectly(id, message, 'okay, leaving your audio as is!');
+      }
+      const picked = pickAudioFromText(devices, message);
+      if (picked) { talkRef.current--; return chooseAudioDevice(picked, message); }
+      setAudioPicker(null); // they moved on to something else
+    }
     setFound(null); // a new message: the last list of files goes
     setWorkWindows(null);
+    setAudioPicker(null);
     showHelpline(false);
     // Hard moments first, whatever brain is picked (care.ts): code answers, the same every time.
     if (crisis) {
@@ -1531,8 +1620,8 @@ export function Companion() {
     focusEndPending.current = false;
     act.current.say("your focus session's done. nice work.", { ms: 30_000, force: true });
   };
-  const act = useRef({ setFound, setWorkWindows, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, scheduleChatClose, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, showFocusEnd, hearing: () => s.settings.hearing });
-  act.current = { setFound, setWorkWindows, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, scheduleChatClose, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, showFocusEnd, hearing: () => s.settings.hearing };
+  const act = useRef({ setFound, setWorkWindows, setAudioPicker, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, scheduleChatClose, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, showFocusEnd, hearing: () => s.settings.hearing });
+  act.current = { setFound, setWorkWindows, setAudioPicker, screenMoved, onOtherScreen, startGame, invite, endGame, onTag, onPet, summon, come, cameBack, closeChat, scheduleChatClose, updateClickable, say, applySettings, doActs, remind, startTalking, openChat, forgetChat, sendText, listen, syncEars, whisperProgress, showFocusEnd, hearing: () => s.settings.hearing };
 
   // --- Grab & throw ------------------------------------------------------------------------------------------
   const down = (e: PointerEvent<HTMLDivElement>) => {
@@ -1689,7 +1778,7 @@ export function Companion() {
       if (e.key !== 'Escape') return;
       if (tag.playing) act.current.endGame('okay, game over!');
       else if (latest.current.chatOpen) act.current.closeChat();
-      else { setSaid(''); setYouSaid(''); herLine.current = ''; act.current.setFound(null); act.current.setWorkWindows(null); } // dismiss a reminder, something she said, a file list
+      else { setSaid(''); setYouSaid(''); herLine.current = ''; act.current.setFound(null); act.current.setWorkWindows(null); act.current.setAudioPicker(null); } // dismiss a reminder, something she said, a file list
     };
     window.addEventListener('keydown', esc);
     const offs = [
@@ -1932,6 +2021,26 @@ export function Companion() {
             </ul>
             <div className="confirm">
               <button type="button" onClick={(e) => { e.stopPropagation(); cancelWorkWindow(); }}>cancel</button>
+            </div>
+          </>
+        )}
+        {audioPicker && !replying && (
+          <>
+            <ul className="files work-windows" onClick={(e) => e.stopPropagation()}>
+              {audioPicker.map((d) => (
+                <li key={d.id}>
+                  <span className="file">
+                    <b title={d.name}>{d.name}</b>
+                    <small>{d.kind === 'input' ? 'mic' : 'speaker'}{d.isDefault ? ' · active' : ''}</small>
+                  </span>
+                  <button type="button" disabled={d.isDefault} onClick={() => chooseAudioDevice(d)}>
+                    {d.isDefault ? 'active' : 'use'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="confirm">
+              <button type="button" onClick={(e) => { e.stopPropagation(); cancelAudioPicker(); }}>cancel</button>
             </div>
           </>
         )}

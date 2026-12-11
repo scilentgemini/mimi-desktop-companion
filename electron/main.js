@@ -12,7 +12,7 @@ import { dirname, join, normalize, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as updates from './updates.js';
 import * as files from './files.js';
-import { focusAppWindow, listAppWindows, system, SYSTEM_ACTIONS } from './system.js';
+import { focusAppWindow, listAppWindows, listAudioDevices, setAudioDevice, system, SYSTEM_ACTIONS } from './system.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEV_URL = process.env.MIMI_DEV_URL; // set by scripts/desktop.mjs
@@ -81,6 +81,8 @@ const DEFAULTS = {
 let settings = { ...DEFAULTS };
 let windowTargets = new Map();
 let windowTargetsExpire = 0;
+let audioTargets = new Map();
+let audioTargetsExpire = 0;
 const settingsFile = () => join(app.getPath('userData'), 'settings.json');
 
 function loadSettings() {
@@ -762,6 +764,34 @@ ipcMain.handle('mimi:focus-window', async (_e, id) => {
   const result = await focusAppWindow(target).catch((e) => ({ ok: false, error: String(e?.message ?? e) }));
   windowTargets.clear();
   windowTargetsExpire = 0;
+  return result;
+});
+// Audio devices (speakers / headphones / mics): raw OS device IDs stay in main behind short-lived UUIDs.
+ipcMain.handle('mimi:audio-devices', async () => {
+  audioTargets.clear();
+  audioTargetsExpire = 0;
+  const result = await listAudioDevices().catch((e) => ({ ok: false, error: String(e?.message ?? e) }));
+  if (!result.ok) return result;
+  audioTargetsExpire = Date.now() + 120_000;
+  const devices = (result.devices ?? []).flatMap((d) => {
+    if (typeof d.id !== 'string' || typeof d.name !== 'string' || (d.kind !== 'output' && d.kind !== 'input')) return [];
+    const token = randomUUID();
+    audioTargets.set(token, { id: d.id, name: d.name, kind: d.kind });
+    return [{ id: token, name: d.name, kind: d.kind, isDefault: !!d.isDefault, hint: typeof d.hint === 'string' ? d.hint : '' }];
+  });
+  return { ok: true, devices };
+});
+ipcMain.handle('mimi:audio-switch', async (_e, id) => {
+  if (Date.now() > audioTargetsExpire) { audioTargets.clear(); audioTargetsExpire = 0; }
+  if (typeof id !== 'string') return { ok: false, error: 'choose a device from the list first' };
+  const target = audioTargets.get(id);
+  if (!target) return { ok: false, error: 'that audio list expired; ask me again' };
+  const result = await setAudioDevice(target).catch((e) => ({ ok: false, error: String(e?.message ?? e) }));
+  logAction(`switch_${target.kind === 'input' ? 'mic' : 'speaker'} "${target.name}"  ${result.ok ? 'done' : `failed: ${result.error}`}`);
+  if (result.ok) {
+    audioTargets.clear();
+    audioTargetsExpire = 0;
+  }
   return result;
 });
 // Finding your files (electron/files.js): the page sends a query (never a sentence or a path); she lists up to 5

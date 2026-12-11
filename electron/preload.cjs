@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('desk', {
   findFiles: (q) => ipcRenderer.invoke('mimi:find-files', q), // { words, kind, from, to } → up to 5 matches
   listAppWindows: () => ipcRenderer.invoke('mimi:app-windows'),
   focusAppWindow: (id) => ipcRenderer.invoke('mimi:focus-window', id),
+  listAudioDevices: () => ipcRenderer.invoke('mimi:audio-devices'),
+  switchAudioDevice: (id) => ipcRenderer.invoke('mimi:audio-switch', id),
   openKnownFolder: (name) => ipcRenderer.invoke('mimi:open-known-folder', name), // 'downloads', 'documents', …
   openFile: (n, how) => ipcRenderer.invoke('mimi:file-open', n, how), // n-th of that list; how: 'open' | 'show'
   screenNow: () => ipcRenderer.invoke('mimi:screen-now'),

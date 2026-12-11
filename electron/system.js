@@ -6,6 +6,7 @@
 // Each one: macOS first (it's tested there), then Windows.
 import { net, nativeTheme, shell } from 'electron';
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { promises as dns } from 'node:dns';
 import { statfs } from 'node:fs/promises';
 import { cpus, freemem, homedir, platform, release, totalmem, type as osType, uptime as systemUptime } from 'node:os';
@@ -683,6 +684,273 @@ async function osInfo() {
 
 function uptime() {
   return { ok: true, info: { seconds: systemUptime() } };
+}
+
+// --- Audio devices (speakers / headphones / microphones) -------------------------------------------------------
+// Windows: native Core Audio COM (IMMDeviceEnumerator to list + read hardware form-factor hints, IPolicyConfig to
+// switch both Default and Communications roles together). Zero external dependencies.
+// macOS: built-in system_profiler SPAudioDataType for listing/status; SwitchAudioSource (Homebrew) for one-step
+// switching when installed, otherwise opens macOS Sound Settings with a clear hint.
+const WIN_AUDIO_API = String.raw`Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class MimiAudio {
+  [Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"), ComImport] class MMDeviceEnumerator {}
+  [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDeviceEnumerator {
+    int EnumAudioEndpoints(int dataFlow, int stateMask, out IMMDeviceCollection devices);
+    int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice endpoint);
+  }
+  [Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDeviceCollection {
+    int GetCount(out uint count);
+    int Item(uint index, out IMMDevice device);
+  }
+  [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDevice {
+    int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+    int OpenPropertyStore(int access, out IPropertyStore props);
+    int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+  }
+  [Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IPropertyStore {
+    int GetCount(out uint count);
+    int GetAt(uint index, out PropertyKey key);
+    int GetValue(ref PropertyKey key, out PropVariant value);
+  }
+  [StructLayout(LayoutKind.Sequential)] struct PropertyKey { public Guid fmtid; public uint pid; }
+  [StructLayout(LayoutKind.Sequential)] struct PropVariant {
+    public ushort vt; public ushort r1; public ushort r2; public ushort r3;
+    public IntPtr p; public IntPtr p2;
+  }
+  [DllImport("ole32.dll")] static extern int PropVariantClear(ref PropVariant pvar);
+
+  [Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9"), ComImport] class PolicyConfigClient {}
+  [Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IPolicyConfig {
+    int GetMixFormat(string id, IntPtr fmt);
+    int GetDeviceFormat(string id, int def, IntPtr fmt);
+    int ResetDeviceFormat(string id);
+    int SetDeviceFormat(string id, IntPtr fmt, IntPtr mix);
+    int GetProcessingPeriod(string id, int def, IntPtr defP, IntPtr minP);
+    int SetProcessingPeriod(string id, IntPtr p);
+    int GetShareMode(string id, IntPtr mode);
+    int SetShareMode(string id, IntPtr mode);
+    int GetPropertyValue(string id, IntPtr key, IntPtr val);
+    int SetPropertyValue(string id, IntPtr key, IntPtr val);
+    int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string id, int role);
+    int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string id, int visible);
+  }
+
+  private static string FormHint(uint ff) {
+    switch (ff) {
+      case 1: return "speakers";
+      case 3: return "headphones";
+      case 4: return "microphone";
+      case 5: return "headset";
+      case 9: return "monitor";
+      default: return "";
+    }
+  }
+
+  public static string List() {
+    var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+    var pkName = new PropertyKey { fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), pid = 14 }; // FriendlyName
+    var pkForm = new PropertyKey { fmtid = new Guid("1da5d803-d492-4edd-8c23-e0c0ffee7f0e"), pid = 0 };  // Endpoint FormFactor
+    var sep = ((char)31).ToString();
+    var rows = new List<string>();
+    for (int flow = 0; flow <= 1; flow++) {
+      string kind = flow == 0 ? "output" : "input";
+      string defId = "";
+      try {
+        IMMDevice defDev;
+        if (en.GetDefaultAudioEndpoint(flow, 0, out defDev) == 0 && defDev != null) defDev.GetId(out defId);
+      } catch {}
+      IMMDeviceCollection col;
+      if (en.EnumAudioEndpoints(flow, 1, out col) != 0 || col == null) continue; // DEVICE_STATE_ACTIVE = 1
+      uint count;
+      col.GetCount(out count);
+      for (uint i = 0; i < count; i++) {
+        IMMDevice dev;
+        if (col.Item(i, out dev) != 0 || dev == null) continue;
+        string id = "";
+        dev.GetId(out id);
+        string name = "";
+        string hint = "";
+        try {
+          IPropertyStore st;
+          if (dev.OpenPropertyStore(0, out st) == 0 && st != null) {
+            PropVariant pv;
+            if (st.GetValue(ref pkName, out pv) == 0) {
+              if (pv.vt == 31 && pv.p != IntPtr.Zero) name = Marshal.PtrToStringUni(pv.p) ?? "";
+              PropVariantClear(ref pv);
+            }
+            PropVariant fpv;
+            if (st.GetValue(ref pkForm, out fpv) == 0) {
+              if (fpv.vt == 19 || fpv.vt == 3) hint = FormHint((uint)(fpv.p.ToInt64() & 0xFFFFFFFF));
+              PropVariantClear(ref fpv);
+            }
+          }
+        } catch {}
+        if (String.IsNullOrWhiteSpace(id) || String.IsNullOrWhiteSpace(name)) continue;
+        var cleanName = name.Replace("\r", " ").Replace("\n", " ").Replace(sep, " ").Trim();
+        var row = kind + sep + (id == defId ? "1" : "0") + sep + hint + sep + id.Replace(sep, "") + sep + cleanName;
+        rows.Add(Convert.ToBase64String(Encoding.UTF8.GetBytes(row)));
+      }
+    }
+    return String.Join(Environment.NewLine, rows.ToArray());
+  }
+
+  // Switch Console (0), Multimedia (1), and Communications (2) together so media and calls move as one.
+  public static bool SetDefault(string id) {
+    if (String.IsNullOrWhiteSpace(id)) return false;
+    var policy = (IPolicyConfig)new PolicyConfigClient();
+    int hr0 = policy.SetDefaultEndpoint(id, 0);
+    int hr1 = policy.SetDefaultEndpoint(id, 1);
+    int hr2 = policy.SetDefaultEndpoint(id, 2);
+    return hr0 == 0 && hr1 == 0 && hr2 == 0;
+  }
+}
+'@
+`;
+
+async function macAudioCli() {
+  for (const p of ['/opt/homebrew/bin/SwitchAudioSource', '/usr/local/bin/SwitchAudioSource']) {
+    if (existsSync(p)) return p;
+  }
+  const r = await run('/usr/bin/which', ['SwitchAudioSource'], 3000);
+  return !r.error && r.out ? r.out.split(/\r?\n/)[0].trim() : null;
+}
+
+function macTransportHint(transport, name, kind) {
+  const hay = `${transport ?? ''} ${name ?? ''}`.toLowerCase();
+  if (/hdmi|displayport|thunderbolt display|monitor/.test(hay)) return 'monitor';
+  if (/airpods|headphone|earbud|beats|sony wh|bose/.test(hay)) return 'headphones';
+  if (/headset/.test(hay)) return 'headset';
+  if (/bluetooth/.test(hay)) return 'bluetooth';
+  if (/usb/.test(hay)) return 'usb';
+  if (/built-?in|internal|macbook/.test(hay)) return kind === 'input' ? 'microphone' : 'speakers';
+  return '';
+}
+
+function parseSwitchAudioJson(out) {
+  return (out || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).flatMap((line) => {
+    try {
+      const o = JSON.parse(line);
+      return o && typeof o.name === 'string' && o.name.trim() ? [o] : [];
+    } catch { return []; }
+  });
+}
+
+async function macAudioDevices() {
+  // Always read system_profiler once for hardware transport hints (and as the fallback list when SwitchAudioSource isn't installed).
+  const prof = await run('/usr/sbin/system_profiler', ['SPAudioDataType', '-json'], 8000);
+  const hintsByName = new Map();
+  const fromProfiler = [];
+  if (!prof.error && prof.out) {
+    try {
+      const parsed = JSON.parse(prof.out);
+      const items = (parsed?.SPAudioDataType ?? []).flatMap((g) => Array.isArray(g?._items) ? g._items : []);
+      for (const item of items) {
+        const name = String(item?._name ?? '').trim();
+        if (!name) continue;
+        const transport = String(item?.coreaudio_device_transport ?? '');
+        const hasOut = Number(item?.coreaudio_device_output) > 0;
+        const hasIn = Number(item?.coreaudio_device_input) > 0;
+        if (hasOut) {
+          const hint = macTransportHint(transport, name, 'output');
+          hintsByName.set(`output:${name.toLowerCase()}`, hint);
+          fromProfiler.push({
+            id: `output:${name}`, name, kind: 'output',
+            isDefault: item?.coreaudio_default_audio_output_device === 'spaudio_yes', hint,
+          });
+        }
+        if (hasIn) {
+          const hint = macTransportHint(transport, name, 'input');
+          hintsByName.set(`input:${name.toLowerCase()}`, hint);
+          fromProfiler.push({
+            id: `input:${name}`, name, kind: 'input',
+            isDefault: item?.coreaudio_default_audio_input_device === 'spaudio_yes', hint,
+          });
+        }
+      }
+    } catch { /* fall through to SwitchAudioSource if present */ }
+  }
+
+  const cli = await macAudioCli();
+  if (cli) {
+    const devices = [];
+    for (const kind of ['output', 'input']) {
+      const [all, cur] = await Promise.all([
+        run(cli, ['-a', '-t', kind, '-f', 'json'], 5000),
+        run(cli, ['-c', '-t', kind, '-f', 'json'], 5000),
+      ]);
+      const currentName = parseSwitchAudioJson(cur.out)[0]?.name?.trim() ?? '';
+      for (const d of parseSwitchAudioJson(all.out)) {
+        const name = d.name.trim();
+        const hint = hintsByName.get(`${kind}:${name.toLowerCase()}`) ?? macTransportHint('', name, kind);
+        devices.push({ id: String(d.id ?? `${kind}:${name}`), name, kind, isDefault: name === currentName, hint });
+      }
+    }
+    if (devices.length) return { ok: true, devices };
+  }
+  return fromProfiler.length
+    ? { ok: true, devices: fromProfiler }
+    : { ok: false, error: "i couldn't read your Mac's audio devices right now" };
+}
+
+/** List active output (speakers/headphones) and input (microphone) audio devices. */
+export async function listAudioDevices() {
+  if (win32) {
+    const r = await ps(`[Console]::OutputEncoding=[Text.Encoding]::UTF8\n${WIN_AUDIO_API}\n[MimiAudio]::List()`, 10000);
+    if (r.error) return { ok: false, error: "i couldn't read your Windows audio devices right now" };
+    try {
+      const devices = r.out.split(/\r?\n/).filter(Boolean).map((line) => {
+        const [kind, defFlag, hint, id, ...nameParts] = Buffer.from(line, 'base64').toString('utf8').split(windowField);
+        const name = nameParts.join(windowField).trim();
+        if ((kind !== 'output' && kind !== 'input') || !id || !name) throw new Error('invalid audio row');
+        return { id, name, kind, isDefault: defFlag === '1', hint: hint || '' };
+      });
+      return { ok: true, devices };
+    } catch {
+      return { ok: false, error: "i couldn't parse your Windows audio devices" };
+    }
+  }
+  if (mac) return macAudioDevices();
+  return nope('check audio devices');
+}
+
+/** Switch the default speaker or microphone. `target` comes only from main's verified audioTargets map. */
+export async function setAudioDevice(target) {
+  if (!target || typeof target.id !== 'string' || typeof target.name !== 'string'
+    || (target.kind !== 'output' && target.kind !== 'input')) {
+    return { ok: false, error: 'that audio device choice is no longer valid; ask me again' };
+  }
+  if (win32) {
+    const r = await ps(`${WIN_AUDIO_API}\n[MimiAudio]::SetDefault(${psString(target.id)})`, 8000);
+    return r.error || r.out.toLowerCase() !== 'true'
+      ? { ok: false, error: `Windows wouldn't switch to ${target.name}` }
+      : { ok: true, device: { name: target.name, kind: target.kind } };
+  }
+  if (mac) {
+    const cli = await macAudioCli();
+    if (!cli) {
+      await shell.openExternal('x-apple.systempreferences:com.apple.Sound-Settings.extension');
+      return {
+        ok: false,
+        openedSettings: true,
+        error: 'i opened Sound Settings so you can switch it there — install SwitchAudioSource (brew install switchaudio-osx) and i can switch it directly next time',
+      };
+    }
+    const r = await run(cli, ['-t', target.kind, '-s', target.name], 5000);
+    return r.error
+      ? { ok: false, error: `macOS couldn't switch to ${target.name}` }
+      : { ok: true, device: { name: target.name, kind: target.kind } };
+  }
+  return nope('switch audio devices');
 }
 
 // --- The list main's act() calls -----------------------------------------------------------------------------
