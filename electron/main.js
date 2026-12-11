@@ -1332,9 +1332,9 @@ async function smokeTest() {
   win.webContents.on('render-process-gone', (_e, d) => { report.errors.push(`her page crashed: ${d.reason}`); finish(1); });
   win.webContents.on('console-message', (e) => { if (e.level === 'error') report.errors.push(String(e.message).slice(0, 300)); });
   try {
-    // 1. Her page and body: the canvas and her body element exist, and WebGL drew something.
+    // 1. Her page and body: wait for both .mimi-body and the Three.js <canvas> (mounted after paint in useEffect).
     let page = null;
-    for (let i = 0; i < 60 && !page?.body; i++) {
+    for (let i = 0; i < 60 && !(page?.body && page?.canvas); i++) {
       await wait(1000);
       page = await win.webContents.executeJavaScript(`(() => {
         const c = document.querySelector('canvas');
