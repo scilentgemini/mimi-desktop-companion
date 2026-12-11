@@ -1100,7 +1100,7 @@ export function Companion() {
     // "what can you do?": from her real list of actions (help.ts), never made up by a model.
     if (asksForHelp(message)) {
       stageRef.current?.react('wave', true);
-      return answerDirectly(id, message, helpLine());
+      return answerDirectly(id, message, helpLine(s.settings.brain !== 'tiny'));
     }
     // "find my resume pdf", "where's the logo file?": her file search, matched by code (files.ts fileRequest).
     const folder = folderRequest(message); // "open downloads", "open my mimi folder"
@@ -1134,13 +1134,14 @@ export function Companion() {
     //    confirms what was really saved. Engines that can't (her tiny brain) keep nothing.
     let keptItems: Kept[] = [];
     let action: Action | null = null;
+    let actionQuestion: string | null = null;
     let couldKeep = !!picked.keep;
     // Plain chat ("what should i cook?") doesn't wait for the keep step: it runs alongside her reply (below) and
     // only keeps facts. Anything she might confirm or do waits for it first (keeper.ts mustKeepFirst).
     const keepFirst = mustKeepFirst(message);
     if (picked.keep && keepFirst) {
       try {
-        const found = await picked.keep(message, memory.openTodos().map((t) => t.text), memory.data.facts.map((f) => f.text), memory.currentQuest());
+        const found = await picked.keep(message, memory.openTodos().map((t) => t.text), memory.data.facts.map((f) => f.text), memory.currentQuest(), history.current);
         if (found) {
           keptItems = memory.apply(found, new Date(), message);
           if (keptItems.length) saveMemory();
@@ -1150,8 +1151,9 @@ export function Companion() {
             floatHearts(flight.x, flight.y - s.size * 0.4, stageRef.current?.pixelSize() ?? 0, questEvent === 'complete' ? 4 : 2);
           }
           action = found.action ?? null; // "open figma", "search for …": her hands, below
+          actionQuestion = found.action_question ?? null;
           // Only what you actually asked for (actions.ts askedFor): "what time is it?" is not a battery check.
-          if (action && !askedFor(action, message)) action = null;
+          if (action && !askedFor(action, message, history.current.filter((turn) => turn.who === 'you').map((turn) => turn.text))) action = null;
         }
       } catch (e) {
         couldKeep = false; // her model can't be reached: she'll answer with her own brain below, and keep nothing
@@ -1168,6 +1170,7 @@ export function Companion() {
     // A command: she does it (or asks first) and says so; no chatty model reply needed. Anything kept from the
     // same message is confirmed too ("on it! opening spotify. okay! i'll remind you at …").
     if (action) return doAction(id, message, action, keptItems.map((k) => k.confirm));
+    if (actionQuestion) return answerDirectly(id, message, maskSwears(actionQuestion));
     // 2. Her answer, knowing what she remembers and what she just kept.
     const req = {
       history: history.current,

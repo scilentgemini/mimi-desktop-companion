@@ -24,17 +24,21 @@ const TELLS: ActionType[] = ['battery', 'disk_space', 'storage', 'online', 'memo
 
 const list = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
 
-/** Her answer, short enough for her bubble: what she does, what she can tell you, and a few things that aren't actions. */
-export function helpLine(): string {
+/** Her answer: real abilities plus natural examples. Tiny brain has less flexible request understanding. */
+export function helpLine(flexibleRequests = true): string {
   const types = Object.keys(HELP) as ActionType[];
   const does = [...new Set(types.filter((t) => !TELLS.includes(t)).map((t) => HELP[t]))];
   const tells = [...new Set(TELLS.map((t) => HELP[t]))];
   return `i can ${list(does)}. ask me about your ${list(tells)} too. `
-    + 'i keep reminders and notes, help plan projects with my local or cloud brain, revise plans, track quest steps, switch to a window you picked for a work session, run and end timed focus sessions, and we can play tag!';
+    + 'i keep reminders and notes, help plan projects with my local or cloud brain, revise plans, track quest steps, switch to a window you picked for a work session, run and end timed focus sessions, and we can play tag. '
+    + 'you can ask naturally, like “could you make it quieter?”, “get spotify going”, or “find the thing i downloaded yesterday”. '
+    + (flexibleRequests
+      ? "if i need an important detail, i'll ask instead of guessing."
+      : 'for more flexible requests, choose my local or cloud brain in Settings → Brain.');
 }
 
 /** "what can you do?", "help", "what can i ask you?" (a whole question, not "can you help me with my essay"). */
 export function asksForHelp(message: string): boolean {
   const m = ` ${message.toLowerCase().replace(/[’']/g, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim()} `;
-  return /^ (mimi )?(help|help me|commands|features|what can you do|what are you able to do|what can i ask( you)?|what can i say|what can you help (me )?with|what do you do|how can you help( me)?|what are your (features|commands|skills|abilities)|what (else )?can you do( for me)?|what things can you do|what are you capable of|show me what you can do)( mimi)?( for me)?( please)? $/.test(m);
+  return /^ (mimi )?(help|help me|commands|features|what can you do|what are you able to do|what can i ask( you)?|what can i say|what can you help (me )?(with|do)|what do you do|how can you help( me)?|how do i (ask|talk to|use) you( (for (things|something|help)|to do things))?|what are your (features|commands|skills|abilities)|what (else )?can you do( for me)?|what things can you do|what are you capable of|show me what you can do)( mimi)?( for me)?( please)? $/.test(m);
 }

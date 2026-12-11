@@ -44,8 +44,9 @@ export const KEEP_SCHEMA = {
       },
       required: ['type', 'target'],
     },
+    action_question: { type: ['string', 'null'] },
   },
-  required: ['name', 'facts', 'reminder', 'note', 'todo', 'done_todo', 'planning', 'planning_question', 'quest', 'done_quest_step', 'forget', 'action'],
+  required: ['name', 'facts', 'reminder', 'note', 'todo', 'done_todo', 'planning', 'planning_question', 'quest', 'done_quest_step', 'forget', 'action', 'action_question'],
 } as const;
 
 /** The instructions for the form. `openTodos` lets it recognise "done!" about one of them. */
@@ -64,7 +65,8 @@ export function keepPrompt(openTodos: string[], knownFacts: string[], currentQue
 - planning_question: one focused question only when you cannot make a useful plan without a key detail such as the audience or goal. Otherwise null. Don't ask about optional preferences.
 - quest: only if they clearly ask you to break a project into a quest; make a short title and 3-5 small, ordered, concrete steps. Do not invent deadlines. Just mentioning what they are working on is not a request to create a quest.
 - done_quest_step: only if they say they finished a step in the current quest "${currentQuest?.title ?? 'none'}". Its unfinished steps are: ${currentQuest ? questSteps : 'none'}. Return the exact step text, or "step N" if they identify it by number. If they only say they finished "the next step", use the first unfinished one.
-- action: only if they ask you to DO something on their computer right now: open_app (target: the app name; set incognito true only when they explicitly ask for a private window in Brave, Chrome, Edge, or Firefox), open_website (target: the site or address), web_search (target: what to search for on the web), find_file (they want one of their own files or folders on this computer; target: how they describe it, in their words, e.g. "the invoice pdf from last week"), play_pause / next_track / previous_track (music), volume_up / volume_down / mute, music_reaction (they ask you to dance to the music; check playback and tell them the title if available), now_playing (they ask what's playing; check Spotify, Music, or a YouTube video in a supported browser, and tell them its title if available), battery (they ask about their battery), lock_screen, screen_off, sleep (put the computer to sleep), dark_mode / light_mode / switch_theme, empty_trash, quit_app (target: the app to close), show_desktop (hide all windows), storage (what takes up disk space), disk_space (free space), online (is the internet working), memory, cpu (how busy the processor is, or why the computer is slow), os_info (what operating system/version this is), uptime (how long the computer has been running). Talking ABOUT an app, a website or music is not a command; questions about you are not commands.
+- action: only if they ask you to DO something on their computer right now: open_app (target: the app name; set incognito true only when they explicitly ask for a private window in Brave, Chrome, Edge, or Firefox), open_website (target: the site or address), web_search (target: what to search for on the web), find_file (they want one of their own files or folders on this computer; target: how they describe it, in their words, e.g. "the invoice pdf from last week"), play_pause / next_track / previous_track (music), volume_up / volume_down / mute, music_reaction (they ask you to dance to the music; check playback and tell them the title if available), now_playing (they ask what's playing; check Spotify, Music, or a YouTube video in a supported browser, and tell them its title if available), battery (they ask about their battery), lock_screen, screen_off, sleep (put the computer to sleep), dark_mode / light_mode / switch_theme, empty_trash, quit_app (target: the app to close), show_desktop (hide all windows), storage (what takes up disk space), disk_space (free space), online (is the internet working), memory, cpu (how busy the processor is, or why the computer is slow), os_info (what operating system/version this is), uptime (how long the computer has been running). Interpret ordinary conversational requests, not just command-like wording: e.g. "could this be a little quieter?" means volume_down; "can we get Spotify going?" means open_app Spotify; "find the thing I downloaded yesterday" means find_file. Use recent conversation only to resolve a clear reference like "open that"; never repeat an earlier request. If your latest reply asked a clarifying question about a computer action and their current message supplies the missing detail, continue that one action from the exchange; never revive a different earlier request. A question, hypothetical, or statement ABOUT an app/computer is not a command.
+- action_question: if they clearly want a computer action but an essential detail is missing or ambiguous, ask ONE brief natural question (for example "which app should I open?" or "which file do you mean?"). Keep action null, don't guess a target or perform anything. Otherwise null. Use this instead of inventing an answer or claiming success.
 - forget: only if they ask to forget something they told you. Known facts: ${knownFacts.length ? knownFacts.map((t) => `"${t}"`).join(', ') : 'none'}.
 Everything else null or empty.`;
 }
@@ -91,12 +93,15 @@ export function mustKeepFirst(message: string): boolean {
     || /\b(remind|reminder|remember|note|notes|todo|to do|to-do|list|forget|done|finished|did|completed|sent|submitted|name|im called|i am called|quest|step|steps)\b/.test(m)
     || /\b(whats|what is)( currently)? playing\b|\b(what|which) (song|track|music) is (playing|this)\b|\b(what is the )?(song|track|music) title\b/.test(m)
     || /^(hi |hey |hello )?(mimi )?(im|i am) [a-z]+$/.test(m) // "hi, i'm sam"
-    || /\b(open|launch|start|go to|take me|visit|search|look ?up|google|find|where|locate|files?|folders?|play|pause|resume|stop|skip|next|previous|song|music|track|volume|louder|quieter|softer|mute|battery|charge|charging|lock|screen|display|sleep|dark|light|theme|trash|bin|quit|close|desktop|space|storage|disk|online|internet|wi-?fi|connected|memory|ram|cpu|processor|slow|operating system|what os|what version|uptime|booted)\b/.test(m);
+    || /\b(open|launch|start|go to|take me|visit|search|look ?up|google|find|where|locate|files?|folders?|play|pause|resume|stop|skip|next|previous|song|music|track|volume|louder|quieter|softer|mute|battery|charge|charging|lock|screen|display|sleep|dark|light|theme|trash|bin|quit|close|desktop|space|storage|disk|online|internet|wi-?fi|connected|memory|ram|cpu|processor|slow|operating system|what os|what version|uptime|booted)\b/.test(m)
+    || /\b(?:can|could|would) (?:you|we) (?:please )?(?:make|turn|put|bring|pull up|get|open|launch|switch|change|close|quit|find|search|play|pause|stop|show|check|tell|look up|take|move|increase|decrease|lower|raise|lock|mute)\b/.test(m)
+    || /\b(?:bring|pull) up\b/.test(m)
+    || /^(?:(?:hey )?mimi[:,]?\s*)?(?:please\s+)?(?:get|bring up|pull up|put on|fire up)\b/.test(m);
 }
 
 /** Only the quiet part of a form: facts (and a name, which memory.apply checks was really an introduction). */
 export function quietPart(x: Extracted): Extracted {
-  return { ...x, reminder: null, note: null, todo: null, done_todo: null, planning: null, planning_question: null, quest: null, done_quest_step: null, forget: null, action: null };
+  return { ...x, reminder: null, note: null, todo: null, done_todo: null, planning: null, planning_question: null, quest: null, done_quest_step: null, forget: null, action: null, action_question: null };
 }
 
 /** Make whatever came back safe to use: a model's JSON can miss fields or have the wrong types. */
@@ -124,6 +129,10 @@ export function normalizeKept(raw: unknown): Extracted {
     planning, planning_question: str(o.planning_question)?.slice(0, 240) ?? null,
     quest, done_quest_step: str(o.done_quest_step), forget: str(o.forget),
     action: normalizeAction(o.action), // only a type from her list, with a plain target where one is needed
+    action_question: (() => {
+      const question = str(o.action_question)?.replace(/\s+/g, ' ').slice(0, 180) ?? null;
+      return question && /\?\s*$/.test(question) ? question : null;
+    })(),
   };
 }
 

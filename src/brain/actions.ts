@@ -265,24 +265,34 @@ function resourceUsers(raw: unknown, kind: 'memory' | 'cpu'): string {
  * japan?" into a web search), so each kind of action needs a word that belongs to it, and an app or site to open
  * must be named in the message.
  */
-export function askedFor(a: Action, message: string): boolean {
+export function askedFor(a: Action, message: string, recentMessages: string[] = []): boolean {
   const m = message.toLowerCase();
   const says = (re: RegExp) => re.test(m);
+  const actionWords = /\b(open|launch|switch to|focus|activate|bring|move|start|play|pause|resume|stop|skip|next|previous|turn|put|make|change|set|raise|lower|increase|decrease|mute|unmute|lock|empty|clear|clean|quit|close|exit|shut|kill|hide|show|minimi[sz]e|get|pull up|look up|take me|go to|visit)\b/;
+  const directRequest = /^(?:(?:hey )?mimi[:,]?\s*)?(?:please\s+)?(?:open|launch|switch|focus|activate|bring|move|start|play|pause|resume|stop|skip|next|previous|turn|put|make|change|set|raise|lower|increase|decrease|mute|unmute|lock|empty|clear|clean|quit|close|exit|shut|kill|hide|show|minimi[sz]e|get|pull up|look up|take me|go to|visit)\b/.test(m)
+    || (/\b(?:can|could|would) (?:you|we)\b/.test(m) && actionWords.test(m))
+    || (/\b(?:i want|i'd like|i need) you to\b/.test(m) && actionWords.test(m))
+    || (/\b(?:let's|lets|let us)\b/.test(m) && actionWords.test(m))
+    || (/\b(?:can|could|would) (?:this|that|it) be\b/.test(m) && says(/\b(quieter|softer|louder|darker|lighter)\b/));
   switch (a.type) {
     case 'web_search': return says(/\b(search|look(ing)? ?(it |that |this )?up|google|duckduckgo|find (me|out)|browse)\b/);
     case 'find_file': return says(/\b(find|where|locate|look(ing)? for|search my|dig up|files?|folders?)\b/);
     case 'battery': return says(/\b(battery|charge|charging|charged|power|plugged)\b/);
     case 'volume_up': case 'volume_down': case 'mute':
-      return says(/\b(volume|louder|quieter|softer|loud|quiet|sound|mute|unmute|turn (it )?(up|down))\b/);
+      return directRequest && says(/\b(volume|louder|quieter|softer|loud|quiet|sound|mute|unmute|turn (it )?(up|down))\b/);
     case 'play_pause': case 'next_track': case 'previous_track':
-      return says(/\b(music|song|track|play|pause|resume|stop|skip|next|previous|spotify|album|playlist)\b/);
-    case 'lock_screen': return says(/\block/);
-    case 'screen_off': return says(/\b(screen|display|monitor)\b/);
-    case 'sleep': return says(/\bsleep\b/) && says(/\b(computer|mac|macbook|laptop|pc|machine)\b/);
-    case 'dark_mode': case 'light_mode': case 'switch_theme': return says(/\b(dark|light|theme|appearance)\b/);
-    case 'empty_trash': return says(/\b(trash|bin|recycle)\b/);
-    case 'quit_app': { const name = (a.target ?? '').toLowerCase().split(/\s/)[0]; return says(/\b(quit|close|exit|shut|kill)\b/) && name.length >= 2 && m.includes(name); }
-    case 'show_desktop': return says(/\b(desktop|hide|minimi[sz]e|windows)\b/);
+      return directRequest && says(/\b(music|song|track|play|pause|resume|stop|skip|next|previous|spotify|album|playlist)\b/);
+    case 'lock_screen': return directRequest && says(/\block/);
+    case 'screen_off': return directRequest && says(/\b(screen|display|monitor)\b/);
+    case 'sleep': return directRequest && says(/\bsleep\b/) && says(/\b(computer|mac|macbook|laptop|pc|machine)\b/);
+    case 'dark_mode': case 'light_mode': case 'switch_theme': return directRequest && says(/\b(dark|light|theme|appearance)\b/);
+    case 'empty_trash': return directRequest && says(/\b(trash|bin|recycle)\b/);
+    case 'quit_app': {
+      const name = (a.target ?? '').toLowerCase().split(/\s/)[0];
+      const refersBack = /\b(it|that|one)\b/.test(m) && recentMessages.some((text) => text.toLowerCase().includes(name));
+      return directRequest && says(/\b(quit|close|exit|shut|kill)\b/) && name.length >= 2 && (m.includes(name) || refersBack);
+    }
+    case 'show_desktop': return directRequest && says(/\b(desktop|hide|minimi[sz]e|windows)\b/);
     case 'storage': case 'disk_space': return says(/\b(space|storage|disk|drive|full|ssd)\b/);
     case 'online': return says(/\b(online|offline|internet|wi-?fi|connected|connection|network)\b/);
     case 'memory': return says(/\b(memory|ram)\b/);
@@ -295,9 +305,11 @@ export function askedFor(a: Action, message: string): boolean {
         || (says(/\b(what|which|name|identify|tell me)\b/) && says(/\b(song|track|music|title|artist)\b/) && says(/\b(playing|current|right now|at the moment)\b/));
     case 'open_app': case 'open_website': {
       // The thing to open must be in what you said: "open figma" → figma. Its first word is enough ("youtube" for
-      // "youtube.com", "visual" for "visual studio code").
+      // "youtube.com", "visual" for "visual studio code"). A clear pronoun can refer to an app/site just mentioned.
       const name = (a.target ?? '').toLowerCase().replace(/^https?:\/\/(www\.)?/, '').split(/[\s./]/)[0];
-      return name.length >= 2 && m.includes(name);
+      const refersBack = /\b(it|that|there|same|one)\b/.test(m)
+        && recentMessages.some((text) => text.toLowerCase().includes(name));
+      return directRequest && name.length >= 2 && (m.includes(name) || refersBack);
     }
   }
 }

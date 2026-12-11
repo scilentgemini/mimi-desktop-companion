@@ -36,6 +36,8 @@ export type Extracted = {
   forget: string | null;
   /** Something to do on the computer (actions.ts), if the message asked for it. Memory ignores it. */
   action?: Action | null;
+  /** One short question when a clearly requested computer action needs an essential detail. */
+  action_question?: string | null;
 };
 
 const MAX_FACTS = 200; // a long friendship, but not a diary
