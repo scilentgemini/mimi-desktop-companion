@@ -504,17 +504,40 @@ function watchApps() {
     appWatch = { stop: () => clearInterval(timer) };
   } else if (process.platform === 'win32') {
     const script = `
+      [Console]::OutputEncoding = [Text.Encoding]::UTF8
       Add-Type @"
       using System; using System.Runtime.InteropServices;
-      public class Fg { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-                        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); }
+      public class Fg {
+        public delegate bool EnumChildProc(IntPtr h, IntPtr l);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+        [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, EnumChildProc cb, IntPtr l);
+        public static uint RealPid(IntPtr h, uint pid) {
+          uint found = pid;
+          EnumChildWindows(h, delegate(IntPtr child, IntPtr l) {
+            uint cp = 0; GetWindowThreadProcessId(child, out cp);
+            if (cp != 0 && cp != pid) { found = cp; return false; }
+            return true;
+          }, IntPtr.Zero);
+          return found;
+        }
+      }
 "@
       $last = ''
       while ($true) {
-        $p = 0; [void][Fg]::GetWindowThreadProcessId([Fg]::GetForegroundWindow(), [ref]$p)
-        try { $pr = Get-Process -Id $p -ErrorAction Stop; $id = $pr.ProcessName
-              try { $n = $pr.MainModule.FileVersionInfo.FileDescription } catch { $n = '' }
-              if (-not $n) { $n = $id } } catch { $n = ''; $id = '' }
+        $h = [Fg]::GetForegroundWindow()
+        $p = 0; [void][Fg]::GetWindowThreadProcessId($h, [ref]$p)
+        try {
+          $pr = Get-Process -Id $p -ErrorAction Stop
+          # Store/UWP apps run inside ApplicationFrameHost; resolve the child CoreWindow's process for the real app name.
+          if ($pr.ProcessName -eq 'ApplicationFrameHost') {
+            $rp = [Fg]::RealPid($h, $p)
+            if ($rp -ne $p) { $pr = Get-Process -Id $rp -ErrorAction Stop }
+          }
+          $id = $pr.ProcessName
+          try { $n = $pr.MainModule.FileVersionInfo.FileDescription } catch { $n = '' }
+          if (-not $n) { $n = $id }
+        } catch { $n = ''; $id = '' }
         $line = "$n|$id"
         if ($line -ne $last) { [Console]::Out.WriteLine($line); [Console]::Out.Flush(); $last = $line }
         Start-Sleep -Milliseconds 1500
@@ -578,8 +601,65 @@ const actionLog = () => join(app.getPath('userData'), 'actions.log');
 const run = (file, args) => new Promise((res) => execFile(file, args, { timeout: 8000, windowsHide: true }, (err, out) => res(err ? { error: err } : { out: String(out).trim() })));
 const osa = (script) => run('/usr/bin/osascript', ['-e', script]);
 // Windows: media and volume are the keyboard's media keys, pressed by a tiny PowerShell snippet (no user input in it).
+const psString = (s) => `'${String(s).replace(/'/g, "''")}'`;
 const winKey = (vk, times = 1) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
   `$k = Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, UIntPtr e);' -Name K -Namespace W -PassThru; 1..${times} | % { $k::keybd_event(${vk},0,0,[UIntPtr]::Zero); $k::keybd_event(${vk},0,2,[UIntPtr]::Zero) }`]);
+/**
+ * Launch a Windows app by human name ("Brave Browser", "Visual Studio Code", "Calculator", "Notepad++").
+ * Uses Get-StartApps + shell:AppsFolder\<AppID> (covers both classic Win32 and Store/UWP apps), falling back
+ * to App Paths registry entries and PATH commands (e.g. mspaint, cmd, wt). Name travels as a PowerShell literal.
+ */
+async function winOpenApp(name) {
+  const script = `
+$raw = ${psString(name)}.Trim()
+$low = $raw.ToLowerInvariant()
+# Common aliases so macOS-style names ("Brave Browser", "VS Code") match Windows Start Menu names ("Brave", "Visual Studio Code").
+$aliases = @{
+  'brave browser' = 'brave'; 'google chrome' = 'google chrome'; 'microsoft edge' = 'microsoft edge'
+  'vs code' = 'visual studio code'; 'vscode' = 'visual studio code'; 'code' = 'visual studio code'
+  'terminal' = 'terminal'; 'windows terminal' = 'terminal'; 'file explorer' = 'file explorer'; 'explorer' = 'file explorer'
+}
+$target = if ($aliases.ContainsKey($low)) { $aliases[$low] } else { $low }
+$clean = { param($s) ($s.ToLowerInvariant() -replace '[^a-z0-9]', '') }
+$wantClean = & $clean $target
+$rawClean = & $clean $raw
+$apps = @(Get-StartApps -ErrorAction SilentlyContinue)
+$hit = $apps | Where-Object { $_.Name.ToLowerInvariant() -eq $target -or $_.Name.ToLowerInvariant() -eq $low } | Select-Object -First 1
+if (-not $hit) { $hit = $apps | Where-Object { (& $clean $_.Name) -eq $wantClean -or (& $clean $_.Name) -eq $rawClean } | Select-Object -First 1 }
+if (-not $hit -and $wantClean.Length -ge 3) { $hit = $apps | Where-Object { $_.Name.ToLowerInvariant().StartsWith($target) } | Select-Object -First 1 }
+if (-not $hit -and $wantClean.Length -ge 3) { $hit = $apps | Where-Object { (& $clean $_.Name) -like "*$wantClean*" } | Select-Object -First 1 }
+if ($hit -and $hit.AppID) {
+  Start-Process 'explorer.exe' -ArgumentList "shell:AppsFolder\\$($hit.AppID)"
+  'ok'; exit 0
+}
+# Fallback: App Paths registry or PATH executable (e.g. notepad, calc, mspaint, cmd, wt).
+$exe = if ($low.EndsWith('.exe')) { $low } else { "$low.exe" }
+$reg = @("HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\$exe", "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\$exe") |
+  ForEach-Object { (Get-ItemProperty -Path $_ -ErrorAction SilentlyContinue).'(default)' } | Where-Object { $_ } | Select-Object -First 1
+if ($reg) { Start-Process -FilePath $reg; 'ok'; exit 0 }
+$cmd = Get-Command -Name $raw -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($cmd) { Start-Process -FilePath $cmd.Source; 'ok'; exit 0 }
+exit 1
+`;
+  const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+  return r.error || r.out !== 'ok' ? { ok: false, error: `i couldn't find an app called "${name}"` } : { ok: true };
+}
+/** Launch a Windows browser in private/incognito mode by resolving its registered executable path directly. */
+async function winOpenPrivateBrowser(browser) {
+  const exe = `${browser.command}.exe`;
+  const script = `
+$exe = ${psString(exe)}
+$flag = ${psString(browser.flag)}
+$path = @("HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\$exe", "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\$exe") |
+  ForEach-Object { (Get-ItemProperty -Path $_ -ErrorAction SilentlyContinue).'(default)' } | Where-Object { $_ } | Select-Object -First 1
+if (-not $path) { $c = Get-Command -Name $exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $path = $c.Source } }
+if (-not $path) { exit 1 }
+Start-Process -FilePath $path -ArgumentList $flag
+'ok'
+`;
+  const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+  return r.error || r.out !== 'ok' ? { ok: false, error: `i couldn't open a private window in ${browser.app}` } : { ok: true };
+}
 // Which music app is running (a plain process check: naming an app in AppleScript fails to even compile when it
 // isn't installed, which made "skip" blame permissions when there simply was no Spotify).
 const macPlayer = async () => {
@@ -607,14 +687,11 @@ async function act(a) {
           const r = await run('/usr/bin/open', ['-n', '-a', browser.app, '--args', browser.flag]);
           return r.error ? { ok: false, error: `i couldn't open a private window in ${browser.app}` } : { ok: true };
         }
-        if (win32) {
-          const r = await run('cmd.exe', ['/c', 'start', '""', browser.command, browser.flag]);
-          return r.error ? { ok: false, error: `i couldn't open a private window in ${browser.app}` } : { ok: true };
-        }
+        if (win32) return winOpenPrivateBrowser(browser);
         return { ok: false, error: "i can't open private browser windows on this system yet" };
       }
       if (mac) { const r = await run('/usr/bin/open', ['-a', name]); return r.error ? { ok: false, error: `i couldn't find an app called "${name}"` } : { ok: true }; }
-      if (win32 && /^[\w .-]+$/.test(name)) { const r = await run('cmd.exe', ['/c', 'start', '""', name]); return r.error ? { ok: false, error: `i couldn't open "${name}"` } : { ok: true }; }
+      if (win32) return winOpenApp(name);
       return { ok: false, error: "i can't open apps on this system yet" };
     }
     case 'open_website':

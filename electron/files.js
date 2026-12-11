@@ -91,11 +91,17 @@ async function macSearch(q, inside) {
   });
 }
 
-/** Is Spotlight indexing your Mac? (Off = no results, and she should say why.) */
+/** Is the system's search index off? (Off = no results, and she should say why.) */
 export async function searchOff() {
-  if (process.platform !== 'darwin') return false;
-  const out = (await run('/usr/bin/mdutil', ['-s', '/System/Volumes/Data'], 5000)).join(' ');
-  return /disabled/i.test(out);
+  if (process.platform === 'darwin') {
+    const out = (await run('/usr/bin/mdutil', ['-s', '/System/Volumes/Data'], 5000)).join(' ');
+    return /disabled/i.test(out);
+  }
+  if (process.platform === 'win32') {
+    const out = (await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '(Get-Service -Name WSearch -ErrorAction SilentlyContinue).Status'], 5000)).join(' ').trim();
+    return !!out && !/^running$/i.test(out);
+  }
+  return false;
 }
 
 // --- Windows: Windows Search ----------------------------------------------------------------------------------
@@ -139,8 +145,11 @@ function tidy(found, inside, skip = new Set()) {
   const out = [];
   for (const { path: p, modified, folder } of found.slice(0, 3000)) {
     const rel = relative(home, p);
+    const name = basename(p);
     if (!p || !rel || rel.startsWith('..') || SKIP.test(sep + rel) || skip.has(p)) continue;
-    out.push({ path: p, name: basename(p), where: dirname(rel) === '.' ? '~' : join('~', dirname(rel)), modified, kind: kindOf(p, folder), inside });
+    // Skip Windows Explorer metadata files (desktop.ini, thumbs.db) that show up in SystemIndex queries.
+    if (process.platform === 'win32' && /^(desktop\.ini|thumbs\.db)$/i.test(name)) continue;
+    out.push({ path: p, name, where: dirname(rel) === '.' ? '~' : join('~', dirname(rel)), modified, kind: kindOf(p, folder), inside });
   }
   const later = (f) => (LATER.test(f.path) ? 1 : 0);
   return out.sort((a, b) => later(a) - later(b) || b.modified - a.modified);

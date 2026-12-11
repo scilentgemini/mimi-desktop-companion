@@ -61,37 +61,70 @@ using System.Text;
 public static class MimiWindows {
   public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc callback, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int max);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLength(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int index);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int command);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hWnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+  // Store/UWP apps are hosted inside ApplicationFrameHost.exe; their real process owns a child window.
+  private static uint RealPid(IntPtr hWnd, uint pid, string procName) {
+    if (!procName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase)) return pid;
+    uint childPid = pid;
+    EnumChildWindows(hWnd, delegate(IntPtr child, IntPtr lp) {
+      uint p;
+      GetWindowThreadProcessId(child, out p);
+      if (p != 0 && p != pid) { childPid = p; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return childPid;
+  }
+
   public static string List() {
     var rows = new List<string>();
     var listed = EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
       if (!IsWindowVisible(hWnd)) return true;
+      // Skip tool windows (floating overlays, invisible helpers) and DWM-cloaked UWP/virtual-desktop ghosts.
+      if ((GetWindowLong(hWnd, -20) & 0x00000080) != 0) return true;
+      int cloaked = 0;
+      if (DwmGetWindowAttribute(hWnd, 14, out cloaked, Marshal.SizeOf(typeof(int))) == 0 && cloaked != 0) return true;
       var length = GetWindowTextLength(hWnd);
       if (length < 1) return true;
       var title = new StringBuilder(length + 1);
       GetWindowText(hWnd, title, title.Capacity);
+      var titleText = title.ToString();
+      if (titleText == "Program Manager" || titleText == "Windows Input Experience") return true;
       uint pid;
       GetWindowThreadProcessId(hWnd, out pid);
       var appId = "process-" + pid;
       var appName = "App";
       try {
         using (var process = Process.GetProcessById((int)pid)) {
-          appId = process.ProcessName.ToLowerInvariant();
-          appName = appId;
-          try {
-            var description = process.MainModule.FileVersionInfo.FileDescription;
-            if (!String.IsNullOrWhiteSpace(description)) appName = description;
-          } catch (System.ComponentModel.Win32Exception) {}
+          var realPid = RealPid(hWnd, pid, process.ProcessName);
+          using (var target = realPid == pid ? process : Process.GetProcessById((int)realPid)) {
+            appId = target.ProcessName.ToLowerInvariant();
+            if (appId == "textinputhost" || appId == "applicationframehost") return true;
+            appName = appId;
+            try {
+              var description = target.MainModule.FileVersionInfo.FileDescription;
+              if (!String.IsNullOrWhiteSpace(description)) appName = description;
+            } catch (System.ComponentModel.Win32Exception) {}
+          }
         }
       } catch (ArgumentException) {}
       var sep = ((char)31).ToString();
-      var cleanTitle = title.ToString().Replace("\r", " ").Replace("\n", " ").Replace(sep, " ");
+      var cleanTitle = titleText.Replace("\r", " ").Replace("\n", " ").Replace(sep, " ");
       var row = hWnd.ToInt64() + sep + appId + sep + appName.Replace(sep, " ") + sep + cleanTitle;
       rows.Add(Convert.ToBase64String(Encoding.UTF8.GetBytes(row)));
       return true;
@@ -99,11 +132,30 @@ public static class MimiWindows {
     if (!listed) throw new InvalidOperationException("Could not enumerate app windows.");
     return String.Join(Environment.NewLine, rows.ToArray());
   }
+
   public static bool Focus(long handle) {
     var hWnd = new IntPtr(handle);
     if (!IsWindow(hWnd)) return false;
-    ShowWindow(hWnd, 9);
-    return SetForegroundWindow(hWnd);
+    // Only restore if minimized so maximized windows stay maximized.
+    if (IsIconic(hWnd)) ShowWindow(hWnd, 9);
+    // Windows blocks SetForegroundWindow from background processes; attaching to the foreground thread (plus a
+    // harmless Alt tap fallback) lets the user-requested window come cleanly to the front.
+    var fg = GetForegroundWindow();
+    uint fgPid;
+    var fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out fgPid) : 0;
+    var curThread = GetCurrentThreadId();
+    var attached = fgThread != 0 && fgThread != curThread && AttachThreadInput(curThread, fgThread, true);
+    try {
+      BringWindowToTop(hWnd);
+      if (SetForegroundWindow(hWnd)) return true;
+      // Fallback: a synthetic Alt key press satisfies Windows' foreground lock without changing input state.
+      keybd_event(0x12, 0, 0, UIntPtr.Zero);
+      keybd_event(0x12, 0, 2, UIntPtr.Zero);
+      BringWindowToTop(hWnd);
+      return SetForegroundWindow(hWnd);
+    } finally {
+      if (attached) AttachThreadInput(curThread, fgThread, false);
+    }
   }
 }
 '@
@@ -229,8 +281,8 @@ async function lock() {
 
 async function screenOff() {
   if (mac) return failed(await run('/usr/bin/pmset', ['displaysleepnow'])) ?? { ok: true };
-  // SC_MONITORPOWER 2 = off, sent to every window like the system does; moving the mouse wakes it.
-  if (win32) return failed(await ps(`$s = Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern int SendMessage(int h, int m, int w, int l);' -Name S -Namespace W -PassThru; $s::SendMessage(0xFFFF, 0x0112, 0xF170, 2) | Out-Null`)) ?? { ok: true };
+  // SC_MONITORPOWER 2 = off. Wait briefly so releasing Enter doesn't wake it, and PostMessage so hung apps can't block it.
+  if (win32) return failed(await ps(`Start-Sleep -Milliseconds 400; $s = Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);' -Name S -Namespace W -PassThru; [void]$s::PostMessage([IntPtr]0xFFFF, 0x0112, [IntPtr]0xF170, [IntPtr]2)`)) ?? { ok: true };
   return nope('turn the screen off');
 }
 
@@ -251,7 +303,8 @@ async function theme(dark) {
   if (win32) {
     const v = want ? 0 : 1; // the registry stores "uses light theme"
     const key = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize';
-    const r = await ps(`Set-ItemProperty -Path '${key}' -Name AppsUseLightTheme -Value ${v} -Type Dword; Set-ItemProperty -Path '${key}' -Name SystemUsesLightTheme -Value ${v} -Type Dword`);
+    // Broadcast WM_SETTINGCHANGE ("ImmersiveColorSet") after flipping the registry so Explorer and open apps refresh at once.
+    const r = await ps(`Set-ItemProperty -Path '${key}' -Name AppsUseLightTheme -Value ${v} -Type Dword; Set-ItemProperty -Path '${key}' -Name SystemUsesLightTheme -Value ${v} -Type Dword; $t = Add-Type -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, UIntPtr w, string l, uint f, uint to, out UIntPtr r);' -Name Theme -Namespace W -PassThru; $out = [UIntPtr]::Zero; [void]$t::SendMessageTimeout([IntPtr]0xFFFF, 0x001A, [UIntPtr]::Zero, 'ImmersiveColorSet', 2, 1000, [ref]$out)`);
     return failed(r) ?? { ok: true, info: { dark: want } };
   }
   return nope('change the theme');
@@ -298,9 +351,13 @@ async function quitApp(name, me) {
     return r.out ? { ok: true, info: { app: r.out } } : { ok: false, error: `${name} isn't open`, info: { notOpen: true } };
   }
   if (win32) {
-    // CloseMainWindow = clicking its X: the app can still ask to save. Matched by process or window name.
-    const r = await ps(`$w = ${psString(want)}; $p = Get-Process | ? { $_.MainWindowHandle -ne 0 -and ($_.ProcessName -eq $w -or $_.MainWindowTitle -like "*$w*" -or $_.Description -eq $w) }; `
-      + 'if ($p) { $p | % { [void]$_.CloseMainWindow() }; ($p | Select -First 1).ProcessName } else { "" }');
+    // CloseMainWindow = clicking its X: the app can still ask to save. Never close Mimi, Electron, or explorer.
+    const r = await ps(`$w = ${psString(want)}; $wn = $w -replace '\\s+',''; $skip = @(${psString(me.toLowerCase())}, 'electron', 'explorer'); `
+      + `$p = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and ($skip -notcontains $_.ProcessName.ToLowerInvariant()) -and (`
+      + `$_.ProcessName.ToLowerInvariant() -eq $w -or ($_.ProcessName.ToLowerInvariant() -replace '\\s+','') -eq $wn `
+      + `-or ($_.Description -and ($_.Description.ToLowerInvariant() -eq $w -or ($_.Description.ToLowerInvariant() -replace '\\s+','') -eq $wn)) `
+      + `-or $_.MainWindowTitle -like "*$w*") }); `
+      + `if ($p.Count -gt 0) { $p | ForEach-Object { [void]$_.CloseMainWindow() }; $first = $p[0]; if ($first.Description) { $first.Description } else { $first.ProcessName } } else { "" }`);
     if (r.error) return { ok: false, error: "that didn't work" };
     return r.out ? { ok: true, info: { app: r.out } } : { ok: false, error: `${name} isn't open`, info: { notOpen: true } };
   }
@@ -350,8 +407,9 @@ async function online() {
       via = /wi-?fi|airport/i.test(port) ? 'wifi' : /ethernet|thunderbolt|lan|usb/i.test(port) ? 'cable' : /iphone|bluetooth/i.test(port) ? 'phone' : dev.startsWith('utun') ? 'vpn' : '';
     }
   } else if (win32) {
-    const r = await ps('(Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1 | Get-NetAdapter).PhysicalMediaType');
-    via = /802\.11|wireless/i.test(r.out ?? '') ? 'wifi' : /802\.3/.test(r.out ?? '') ? 'cable' : '';
+    // Sort by combined RouteMetric + InterfaceMetric (Windows' real default-route preference).
+    const r = await ps('$rt = Get-NetRoute -DestinationPrefix 0.0.0.0/0 -ErrorAction SilentlyContinue | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1; if ($rt) { $ad = Get-NetAdapter -InterfaceIndex $rt.InterfaceIndex -ErrorAction SilentlyContinue; "$($ad.PhysicalMediaType)|$($ad.InterfaceDescription)" }');
+    via = /802\.11|wireless|wi-?fi/i.test(r.out ?? '') ? 'wifi' : /802\.3|ethernet/i.test(r.out ?? '') ? 'cable' : /vpn|wireguard|tailscale|tunnel|wintun/i.test(r.out ?? '') ? 'vpn' : '';
   }
   return { ok: true, info: { online: !!reach, network: up, via } };
 }
@@ -376,12 +434,36 @@ async function topApps(by, me) {
       .map(([name, value]) => ({ name, value: by === 'cpu' ? value / cpus().length : value * 1024 })); // ps %cpu is per core
   }
   if (win32) {
+    // Exclude Mimi, Electron (dev), and Windows core/shell services so answers name real apps (like macOS does).
+    const winSkip = [
+      me.toLowerCase(), 'electron', 'idle', 'system', 'registry', 'memory compression', 'svchost', 'dwm',
+      'csrss', 'lsass', 'smss', 'services', 'wininit', 'winlogon', 'fontdrvhost', 'conhost', 'powershell',
+      'wmiprvse', 'searchindexer', 'msmpeng', 'runtimebroker', 'dllhost', 'sihost', 'ctfmon', 'taskhostw',
+      'spoolsv', 'audiodg', 'textinputhost', 'startmenuexperiencehost', 'shellexperiencehost', 'searchhost',
+      'widgetservice', 'widgets', 'securityhealthservice', 'applicationframehost', '_total',
+    ];
+    const skipList = `@(${winSkip.map(psString).join(',')})`;
+    // Build a friendly name map from running processes (e.g. "brave" → "Brave Browser", "msedge" → "Microsoft Edge").
+    const labelHelper = `$labels = @{}; Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $k = $_.ProcessName.ToLowerInvariant(); if (-not $labels.ContainsKey($k)) { $d = ''; try { $d = $_.MainModule.FileVersionInfo.FileDescription } catch {}; $labels[$k] = if ($d -and $d.Trim()) { $d.Trim() } else { $_.ProcessName } } }`;
     const script = by === 'mem'
-      ? `$rows = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -ne ${psString(me)} } | Group-Object ProcessName | ForEach-Object { [pscustomobject]@{ name = $_.Name; value = [double](($_.Group | Measure-Object WorkingSet64 -Sum).Sum) } } | Sort-Object value -Descending | Select-Object -First 3); ConvertTo-Json -InputObject $rows -Compress`
-      : `$prior = @{}; $watch = [Diagnostics.Stopwatch]::StartNew(); Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -ne ${psString(me)} -and $null -ne $_.CPU } | ForEach-Object { $prior[$_.Id] = [pscustomobject]@{ name = $_.ProcessName; cpu = [double]$_.CPU } }; Start-Sleep -Milliseconds 500; $watch.Stop(); $elapsed = [Math]::Max(0.001, $watch.Elapsed.TotalSeconds); $cores = [Environment]::ProcessorCount; $totals = @{}; Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -ne ${psString(me)} -and $null -ne $_.CPU } | ForEach-Object { $old = $prior[$_.Id]; if ($old) { $delta = [Math]::Max(0, ([double]$_.CPU) - $old.cpu); $totals[$_.ProcessName] = [double]($totals[$_.ProcessName]) + ($delta / $elapsed / $cores * 100) } }; $rows = @($totals.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 3 | ForEach-Object { [pscustomobject]@{ name = $_.Key; value = [double]$_.Value } }); ConvertTo-Json -InputObject $rows -Compress`;
-    const r = await ps(script, by === 'cpu' ? 8000 : undefined);
+      ? `[Console]::OutputEncoding=[Text.Encoding]::UTF8; $skip = ${skipList}; ${labelHelper}; `
+        + `$rows = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $skip -notcontains $_.ProcessName.ToLowerInvariant() } `
+        + `| Group-Object { $labels[$_.ProcessName.ToLowerInvariant()] } `
+        + `| ForEach-Object { [pscustomobject]@{ name = $_.Name; value = [double](($_.Group | Measure-Object WorkingSet64 -Sum).Sum) } } `
+        + `| Sort-Object value -Descending | Select-Object -First 3); ConvertTo-Json -InputObject $rows -Compress`
+      // PerfFormattedData is Task Manager's real per-process CPU counter (no 500 ms sleep; strips "#N" helper suffixes).
+      : `[Console]::OutputEncoding=[Text.Encoding]::UTF8; $skip = ${skipList}; ${labelHelper}; $cores = [Math]::Max(1, [Environment]::ProcessorCount); $totals = @{}; `
+        + `Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue | ForEach-Object { `
+        + `$base = ($_.Name -replace '#\\d+$', '').ToLowerInvariant(); `
+        + `if ($skip -notcontains $base -and $_.PercentProcessorTime -gt 0) { `
+        + `$label = if ($labels.ContainsKey($base)) { $labels[$base] } else { $_.Name -replace '#\\d+$', '' }; `
+        + `$totals[$label] = [double]($totals[$label]) + ([double]$_.PercentProcessorTime / $cores) } }; `
+        + `$rows = @($totals.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 3 | ForEach-Object { [pscustomobject]@{ name = $_.Key; value = [double]$_.Value } }); `
+        + `ConvertTo-Json -InputObject $rows -Compress`;
+    const r = await ps(script, 8000);
     if (r.error) throw new Error(`couldn't check which apps use the most ${label}`);
-    return JSON.parse(r.out || '[]');
+    const parsed = JSON.parse(r.out || '[]');
+    return Array.isArray(parsed) ? parsed : [parsed];
   }
   return [];
 }
@@ -480,8 +562,82 @@ async function youtubeStatus() {
   return { ok: true, info: { playing: false, player: foundYoutube ? 'YouTube' : null } };
 }
 
+/** Windows media status via built-in SMTC: works for Spotify, YouTube in browsers, Apple Music, VLC, etc. */
+async function winMusicStatus() {
+  const script = String.raw`
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+  $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation` + '`' + String.raw`1'
+})[0]
+function Await($op, $t) {
+  $m = $asTaskGeneric.MakeGenericMethod($t)
+  $task = $m.Invoke($null, @($op))
+  $task.Wait(3000) | Out-Null
+  $task.Result
+}
+[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
+$mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+if (-not $mgr) { '{"none":true}'; exit }
+$sessions = @($mgr.GetSessions())
+$cur = $mgr.GetCurrentSession()
+# Prefer a session that is actively playing right now over a paused one.
+$picked = $sessions | Where-Object { $_.GetPlaybackInfo().PlaybackStatus.ToString() -eq 'Playing' } | Select-Object -First 1
+if (-not $picked) { $picked = $cur }
+if (-not $picked -and $sessions.Count -gt 0) { $picked = $sessions[0] }
+if (-not $picked) { '{"none":true}'; exit }
+$pb = $picked.GetPlaybackInfo()
+$title = ''; $artist = ''
+try {
+  $props = Await ($picked.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+  if ($props) { $title = [string]$props.Title; $artist = [string]$props.Artist }
+} catch {}
+[pscustomobject]@{
+  app = [string]$picked.SourceAppUserModelId
+  status = [string]$pb.PlaybackStatus
+  title = $title
+  artist = $artist
+} | ConvertTo-Json -Compress
+`;
+  const r = await ps(script, 8000);
+  if (r.error) return { ok: false, error: "i couldn't check Windows media playback right now" };
+  let data;
+  try { data = JSON.parse(r.out || '{}'); } catch { return { ok: false, error: "i couldn't read media playback info from Windows" }; }
+  if (data.none || !data.app) return { ok: true, info: { playing: false, player: null } };
+  const rawApp = String(data.app).toLowerCase();
+  const playing = String(data.status).toLowerCase() === 'playing';
+  let title = String(data.title ?? '').trim();
+  const artist = String(data.artist ?? '').trim();
+  // Map Windows SourceAppUserModelId (e.g. "Brave", "Spotify.exe", "AppleInc.AppleMusicWin_...") to a clean label.
+  const isBrowser = /brave|chrome|msedge|edge|firefox|opera|vivaldi/.test(rawApp);
+  let player = 'your media player';
+  if (rawApp.includes('spotify')) player = 'Spotify';
+  else if (rawApp.includes('applemusic') || rawApp.includes('itunes')) player = 'Apple Music';
+  else if (rawApp.includes('vlc')) player = 'VLC';
+  else if (rawApp.includes('brave')) player = 'Brave';
+  else if (rawApp.includes('chrome')) player = 'Chrome';
+  else if (rawApp.includes('msedge') || rawApp.includes('edge')) player = 'Edge';
+  else if (rawApp.includes('firefox')) player = 'Firefox';
+  else if (rawApp.includes('opera')) player = 'Opera';
+  else if (rawApp.includes('vivaldi')) player = 'Vivaldi';
+  else {
+    const clean = String(data.app).split(/[\\/!]/).pop().replace(/\.exe$/i, '').trim();
+    if (clean) player = clean;
+  }
+  if (isBrowser && /\s+-\s+YouTube\s*$/i.test(title)) {
+    title = title.replace(/\s+-\s+YouTube\s*$/i, '').trim();
+    player = 'YouTube';
+  }
+  if (!playing) return { ok: true, info: { playing: false, player } };
+  return {
+    ok: true,
+    info: { playing: true, player, ...(title ? { title } : { titleUnavailable: true }), ...(artist ? { artist } : {}) },
+  };
+}
+
 async function musicStatus() {
-  if (!mac) return { ok: false, error: "i can only check Spotify, Music, or YouTube in a browser on a Mac for now" };
+  if (win32) return winMusicStatus();
+  if (!mac) return { ok: false, error: "i can only check media playback on Mac or Windows for now" };
   const open = [];
   for (const player of ['Spotify', 'Music']) {
     if ((await run('/usr/bin/pgrep', ['-x', player])).error) continue;
