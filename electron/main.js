@@ -1355,8 +1355,17 @@ async function smokeTest() {
     // 4. Her hands that are safe on a CI machine: volume up, then back down.
     for (const type of ['volume_up', 'volume_down']) {
       const r = await act({ type }).catch((e) => ({ ok: false, error: String(e) }));
-      // A Mac CI machine may have no sound device to change: only Windows (the untested one) must pass here.
+      // A Mac CI machine may have no sound device to change; volume actions are required on Windows.
       check(`act ${type}`, r.ok || process.platform !== 'win32', r);
+    }
+    if (process.platform === 'win32') {
+      const r = await act({ type: 'optimize_check' }).catch((e) => ({ ok: false, error: String(e) }));
+      const info = r.info && typeof r.info === 'object' ? r.info : {};
+      check('computer optimization check', r.ok && Number.isFinite(info.diskFree) && Number.isFinite(info.memoryFreePct)
+        && Number.isFinite(info.cpuBusy) && Array.isArray(info.startupApps) && Number.isFinite(info.startupTotal), {
+        disk: Number.isFinite(info.diskFree), memory: Number.isFinite(info.memoryFreePct),
+        cpu: Number.isFinite(info.cpuBusy), startupApps: Array.isArray(info.startupApps),
+      });
     }
   } catch (e) {
     report.errors.push(`smoke test threw: ${e?.stack ?? e}`);

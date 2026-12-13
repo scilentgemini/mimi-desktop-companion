@@ -173,6 +173,7 @@ It's charming, but much less clever.
 | "show me the desktop", "hide everything" | hides your windows (she stays) |
 | "how much space do i have?", "what's taking up space?" | free space on your disk; the second opens your system's Storage settings |
 | "am i online?", "how much memory is free?", "why is my mac so slow?" | answers from your computer: online and over Wi-Fi or a cable, free memory and its top three app users, processor load and its top three app users |
+| "optimize my computer", "check my PC for startup apps" | read-only check of disk, memory, CPU and apps set to launch at sign-in; gives suggestions but changes nothing |
 | "what operating system am i running?", "how long has my computer been on?" | tells you the OS/version and uptime |
 | Say **"mimi, …"** (with *Listen for "mimi"* on) | wiggles her ears, listens to your sentence, and answers it like a typed message |
 | `Cmd+Shift+Enter` (Mac) / `Ctrl+Shift+Enter` (Windows), or 🎙 in her chat bubble | listens to one sentence (tap to talk, no always-on microphone) |
@@ -238,16 +239,17 @@ Mimi runs entirely on your computer and sends nothing anywhere.
   Brave, Edge or Chromium on a Mac (to dance when you ask; she never listens to audio), change the volume,
   check the battery, find your files, lock the screen, turn it off, put the
   computer to sleep, switch dark mode, empty the trash, quit an open app, hide your windows, and answer about free
-  space, the internet, memory, the processor, OS/version and uptime. OS/version, uptime, resource usage and music
-  playback status are checked locally only when you ask. Resource answers include the names of the top three apps.
+  space, the internet, memory, the processor, startup apps, OS/version and uptime. OS/version, uptime, resource usage,
+  startup app names and music playback status are checked locally only when you ask. Resource answers include the names
+  of the top three apps.
   The music check reads the title and artist from Spotify/Music, or the video title from a supported YouTube browser
   tab, only when you ask and only when playback is active. It never reads or records audio. Titles can remain in
   recent chat history and may be sent with later messages if you use Cloudflare. YouTube checks need macOS
   Automation permission for the browser and
   "Allow JavaScript from Apple Events" enabled in its Developer settings. Direct
   answers are assembled on your computer. Nothing else: no changing files, no messages, no purchases, no commands. She asks
-  before opening an app or website the first time, and before sleep or emptying the trash every
-  time. On a Mac, dark mode and hiding windows need your OK for *System Events* once, and the trash for *Finder*
+  before opening an app or website the first time, and   before sleep or emptying the trash every
+  time. On a Mac, dark mode, hiding windows and reading login items may need your OK for *System Events* once, and the trash for *Finder*
   (macOS asks). Every action is written to
   `actions.log` (Settings → Privacy & memory → Open action log).
 - **Hard moments**: if you tell her you might hurt yourself, she answers the same careful way whatever brain is

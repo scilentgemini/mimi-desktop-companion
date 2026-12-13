@@ -1,5 +1,5 @@
 // Her controls for the computer itself, and quick answers about it: lock, screen off, sleep, dark/light mode, empty
-// the trash, quit an app, hide everything; free space, online, memory, CPU, OS/version, uptime and music details.
+// the trash, quit an app, hide everything; free space, online, memory, CPU, startup apps, OS/version, uptime and music details.
 // A fixed list (main's act() only calls these by name); no user text becomes a command.
 //
 // Sleep and emptying the trash are asked first by the page every time (src/brain/actions.ts askEveryTime).
@@ -489,6 +489,47 @@ async function cpu(me) {
   return { ok: true, info: { busy, top: await topApps('cpu', me) } };
 }
 
+async function startupApps() {
+  if (mac) {
+    const r = await osa(`tell application "System Events"
+      set loginItemNames to name of every login item
+      set AppleScript's text item delimiters to linefeed
+      return loginItemNames as text
+    end tell`);
+    if (r.error) return { ok: false, error: 'macOS could not read Login Items; check System Settings → General → Login Items.' };
+    const apps = r.out && r.out !== 'missing value' ? r.out.split(/\r?\n/).map((name) => name.trim()).filter(Boolean) : [];
+    return { ok: true, apps: apps.slice(0, 12), total: apps.length };
+  }
+  if (win32) {
+    const script = `[Console]::OutputEncoding=[Text.Encoding]::UTF8; $names = @(Get-CimInstance Win32_StartupCommand -ErrorAction Stop | Where-Object { $_.Name } | Select-Object -ExpandProperty Name -Unique | Sort-Object); ConvertTo-Json -InputObject $names -Compress`;
+    const r = await ps(script, 15_000);
+    if (r.error) return { ok: false, error: 'Windows could not read startup apps.' };
+    let parsed;
+    try { parsed = JSON.parse(r.out || '[]'); } catch { return { ok: false, error: 'Windows returned an unreadable startup app list.' }; }
+    const apps = (Array.isArray(parsed) ? parsed : [parsed])
+      .filter((name) => typeof name === 'string' && name.trim())
+      .map((name) => name.trim());
+    return { ok: true, apps: apps.slice(0, 12), total: apps.length };
+  }
+  return { ok: false, error: 'startup app checks are not supported on this system.' };
+}
+
+async function optimizeCheck(me) {
+  const [disk, ram, processor, startup] = await Promise.all([diskSpace(), memory(me), cpu(me), startupApps()]);
+  return {
+    ok: true,
+    info: {
+      diskFree: disk.info.free,
+      diskTotal: disk.info.total,
+      memoryFreePct: ram.info.freePct,
+      memoryTop: ram.info.top,
+      cpuBusy: processor.info.busy,
+      cpuTop: processor.info.top,
+      ...(startup.ok ? { startupApps: startup.apps, startupTotal: startup.total } : { startupError: startup.error }),
+    },
+  };
+}
+
 const YOUTUBE_BROWSERS = [
   { app: 'Safari', process: 'Safari', label: 'Safari', safari: true },
   { app: 'Google Chrome', process: 'Google Chrome', label: 'Chrome' },
@@ -956,7 +997,7 @@ export async function setAudioDevice(target) {
 // --- The list main's act() calls -----------------------------------------------------------------------------
 
 export const SYSTEM_ACTIONS = ['lock_screen', 'screen_off', 'sleep', 'dark_mode', 'light_mode', 'switch_theme', 'empty_trash', 'trash_count',
-  'quit_app', 'show_desktop', 'disk_space', 'storage', 'online', 'memory', 'cpu', 'os_info', 'uptime', 'music_reaction', 'now_playing'];
+  'quit_app', 'show_desktop', 'disk_space', 'storage', 'online', 'memory', 'cpu', 'optimize_check', 'os_info', 'uptime', 'music_reaction', 'now_playing'];
 
 /** `me`: her own app's name (never quit, hidden or counted); `restore`: bring her windows back (Windows). */
 export async function system(a, { me, keep, restore }) {
@@ -976,6 +1017,7 @@ export async function system(a, { me, keep, restore }) {
     case 'online': return online();
     case 'memory': return memory(me);
     case 'cpu': return cpu(me);
+    case 'optimize_check': return optimizeCheck(me);
     case 'os_info': return osInfo();
     case 'uptime': return uptime();
     case 'music_reaction': case 'now_playing': return musicStatus();

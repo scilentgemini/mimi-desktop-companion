@@ -2,7 +2,8 @@
 // website, search the web, find your files (list them; you click to open one: files.ts), control and identify music,
 // change the volume,
 // check the battery, and work the computer itself (lock, screen off, sleep, dark mode, empty the trash, quit an app,
-// show the desktop) or answer about it (free space, online, memory, CPU, OS/version and uptime), or react to music.
+// show the desktop) or answer about it (free space, online, memory, CPU, startup apps, OS/version and uptime), or react
+// to music. Her computer optimization check is read-only: it reports possible improvements but changes nothing.
 // Never commands typed by you, messages or payments, and she never reads, changes or deletes a file (emptying the
 // trash is asked first, every time).
 //
@@ -20,7 +21,7 @@ export const ACTION_TYPES = [
   'switch_speaker', 'switch_mic', 'switch_audio', 'audio_info',
   // The computer itself (electron/system.js): controls, then quick answers.
   'lock_screen', 'screen_off', 'sleep', 'dark_mode', 'light_mode', 'switch_theme', 'empty_trash', 'quit_app', 'show_desktop',
-  'storage', 'disk_space', 'online', 'memory', 'cpu', 'os_info', 'uptime',
+  'storage', 'disk_space', 'online', 'memory', 'cpu', 'optimize_check', 'os_info', 'uptime',
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 export type Action = { type: ActionType; target?: string; incognito?: boolean };
@@ -137,7 +138,7 @@ export function isCloseVerb(word: string, targets: readonly string[]): boolean {
 
 const OPEN_VERBS = ['open', 'launch'] as const;
 const ACTION_VERBS = [
-  'open', 'launch', 'switch', 'focus', 'activate', 'bring', 'move', 'start', 'play', 'pause', 'resume',
+  'open', 'launch', 'switch', 'focus', 'activate', 'bring', 'move', 'start', 'play', 'pause', 'resume', 'optimize', 'diagnose',
   'stop', 'skip', 'next', 'previous', 'turn', 'make', 'change', 'raise', 'lower', 'increase', 'decrease',
   'mute', 'unmute', 'lock', 'empty', 'clear', 'clean', 'quit', 'close', 'exit', 'shut', 'kill', 'hide',
   'show', 'minimize', 'minimise', 'visit', 'swap', 'toggle', 'sleep', 'find', 'search',
@@ -192,8 +193,11 @@ const NOT_APPS = /^(it|this|that|this one|that one|the chat|chat|you|yourself|mi
 /** The computer itself: lock, screen off, sleep, theme, trash, quit an app, desktop; space, online, memory, CPU. */
 function systemCommand(m: string, please: string): Action | null {
   const whole = (body: string) => new RegExp(`^ ${please}${body}( now)?( please)? $`);
-  const device = '(my |the |this )?(computer|mac|macbook|laptop|pc|machine)';
+  const wholeMaybe = (body: string) => new RegExp(`^ ${please}(?:maybe )?${body}( now)?( please)? $`);
+  const device = '(my |our |the |this )?(computer|mac|macbook|laptop|pc|machine)';
   const rules: [RegExp, ActionType][] = [
+    [wholeMaybe(`(optimi[sz]e|speed up) ${device}|make ${device} (run )?faster|check ${device} for (?:ways to (?:optimi[sz]e|improve performance|speed it up)|things to optimize|things slowing it down|startup apps)|diagnose ${device}`), 'optimize_check'],
+    [/ (?:how|what) can i (?:do to )?(?:optimi[sz]e|speed up) (?:my |our |the |this )?(?:computer|mac|macbook|laptop|pc|machine)\b| (?:how|what) can i (?:do to )?make (?:my |our |the |this )?(?:computer|mac|macbook|laptop|pc|machine) (?:run )?faster /, 'optimize_check'],
     // Controls: the whole message is the command, so "i forgot to lock my bike" is not one.
     [whole(`lock( it| up| ${device}| (my |the )?screen)?`), 'lock_screen'],
     [whole('(turn|switch|shut) (off )?(the |my )?(screen|display|monitor)( off)?|(screen|display|monitor) off'), 'screen_off'],
@@ -276,6 +280,36 @@ export const askEveryTime = (a: Action) => a.type === 'sleep' || a.type === 'emp
 const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0)} GB` : `${Math.round(bytes / 1e6)} MB`);
 type Info = Record<string, unknown> & { top?: { name: string; value: number }[] };
 
+function optimizeResult(info: Info): string {
+  const diskFree = Number(info.diskFree), diskTotal = Number(info.diskTotal);
+  const memoryFreePct = Number(info.memoryFreePct), cpuBusy = Number(info.cpuBusy);
+  if (![diskFree, diskTotal, memoryFreePct, cpuBusy].every(Number.isFinite) || diskTotal <= 0) {
+    return "i couldn't get a complete computer check. i didn't change anything; please try again.";
+  }
+  const diskPct = Math.round((diskFree / diskTotal) * 100);
+  const startupError = typeof info.startupError === 'string' ? info.startupError : '';
+  const startupApps = Array.isArray(info.startupApps)
+    ? info.startupApps.filter((name): name is string => typeof name === 'string' && !!name.trim())
+    : [];
+  const startupTotal = Math.max(startupApps.length, Number(info.startupTotal) || 0);
+  const startupText = startupError
+    ? `i couldn't check startup apps: ${startupError}`
+    : startupTotal
+      ? `${startupTotal} app${startupTotal === 1 ? '' : 's'} start at sign-in${startupApps.length ? ` (${startupApps.slice(0, 5).join(', ')}${startupTotal > 5 ? ', and others' : ''})` : ''}.`
+      : 'no startup apps were listed.';
+  const suggestions: string[] = [];
+  if (diskPct < 10) suggestions.push('disk space is low; review Storage settings and large files');
+  if (memoryFreePct < 15) suggestions.push('memory is tight; review the top memory users and close only apps you recognize');
+  if (cpuBusy > 80) suggestions.push('CPU was busy in this brief sample; check again before closing anything');
+  if (startupTotal > 5) suggestions.push('review startup apps; keep security, backup and driver apps enabled');
+  const conclusion = suggestions.length
+    ? `possible improvements: ${suggestions.join('; ')}.`
+    : startupError ? 'no issue stood out in the checks i could complete.' : 'nothing stands out right now.';
+  return `read-only check: ${size(diskFree)} disk space free (${diskPct}%). ${memoryFreePct}% of memory is free${resourceUsers(info.memoryTop, 'memory')}. `
+    + `CPU was ${cpuBusy}% busy in a half-second sample${resourceUsers(info.cpuTop, 'cpu')}. ${startupText} `
+    + `${conclusion} i didn't change any settings or delete anything.`;
+}
+
 /** What she says after one of the computer's controls or answers, from what main found out. '' = use doingLine. */
 export function resultLine(a: Action, info: Info = {}): string {
   switch (a.type) {
@@ -309,6 +343,7 @@ export function resultLine(a: Action, info: Info = {}): string {
       const top = resourceUsers(info.top, 'cpu');
       return `your processor is ${busy}% busy.${top}${busy < 15 ? " it's taking it easy." : ''}`;
     }
+    case 'optimize_check': return optimizeResult(info);
     case 'os_info':
       return info.build
         ? `you're running ${String(info.name)} (build ${String(info.build)}).`
@@ -375,10 +410,10 @@ function resourceUsers(raw: unknown, kind: 'memory' | 'cpu'): string {
 export function askedFor(a: Action, message: string, recentMessages: string[] = []): boolean {
   const m = message.toLowerCase();
   const says = (re: RegExp) => re.test(m);
-  const actionWords = /\b(open|launch|switch to|focus|activate|bring|move|start|play|pause|resume|stop|skip|next|previous|turn|put|make|change|set|raise|lower|increase|decrease|mute|unmute|lock|empty|clear|clean|quit|close|exit|shut|kill|hide|show|minimi[sz]e|get|pull up|look up|take me|go to|visit)\b/;
+  const actionWords = /\b(open|launch|switch to|focus|activate|bring|move|start|play|pause|resume|optimi[sz]e|diagnose|stop|skip|next|previous|turn|put|make|change|set|raise|lower|increase|decrease|mute|unmute|lock|empty|clear|clean|quit|close|exit|shut|kill|hide|show|minimi[sz]e|get|pull up|look up|take me|go to|visit)\b/;
   const leadWord = m.replace(/^(?:(?:hey )?mimi[:,]?\s*)?(?:please\s+)?/, '').match(/^([a-z]+)/)?.[1] ?? '';
   const hasCloseActionWord = m.split(/[^a-z]+/).some((w) => w.length >= 3 && isCloseVerb(w, ACTION_VERBS));
-  const directRequest = /^(?:(?:hey )?mimi[:,]?\s*)?(?:please\s+)?(?:open|launch|switch|focus|activate|bring|move|start|play|pause|resume|stop|skip|next|previous|turn|put|make|change|set|raise|lower|increase|decrease|mute|unmute|lock|empty|clear|clean|quit|close|exit|shut|kill|hide|show|minimi[sz]e|get|pull up|look up|take me|go to|visit)\b/.test(m)
+  const directRequest = /^(?:(?:hey )?mimi[:,]?\s*)?(?:please\s+)?(?:open|launch|switch|focus|activate|bring|move|start|play|pause|resume|optimi[sz]e|diagnose|stop|skip|next|previous|turn|put|make|change|set|raise|lower|increase|decrease|mute|unmute|lock|empty|clear|clean|quit|close|exit|shut|kill|hide|show|minimi[sz]e|get|pull up|look up|take me|go to|visit)\b/.test(m)
     || (leadWord.length >= 3 && isCloseVerb(leadWord, ACTION_VERBS))
     || (/\b(?:can|could|would) (?:you|we)\b/.test(m) && (actionWords.test(m) || hasCloseActionWord))
     || (/\b(?:i want|i'd like|i need) you to\b/.test(m) && (actionWords.test(m) || hasCloseActionWord))
@@ -407,6 +442,9 @@ export function askedFor(a: Action, message: string, recentMessages: string[] = 
     case 'online': return says(/\b(online|offline|internet|wi-?fi|connected|connection|network)\b/);
     case 'memory': return says(/\b(memory|ram)\b/);
     case 'cpu': return says(/\b(cpu|processor|slow|busy|fans?|hot|loud|lag)/);
+    case 'optimize_check':
+      return says(/\b(optimi[sz]e|speed up|faster|diagnose|check|performance)\b/)
+        && says(/\b(computer|mac|macbook|laptop|pc|machine)\b/);
     case 'os_info': return says(/\b(os|operating system)\b|\bwhat version (of |is )?(windows|macos|mac os|linux|my computer|my mac|my laptop)|\bwhat version is my (computer|mac|macbook|laptop|pc) running/);
     case 'uptime': return says(/\buptime\b|\bhow long\b.*\b(computer|mac|macbook|laptop|pc|machine)\b|\b(computer|mac|macbook|laptop|pc|machine)\b.*\b(been on|running|booted|started)\b/);
     case 'music_reaction': return says(/\b(dance|groove|react)\b/) && says(/\b(music|song|track)\b/) && !says(/\bdo you (dance|groove|react)\b/);

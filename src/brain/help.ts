@@ -19,10 +19,11 @@ const HELP: Record<ActionType, string> = {
   quit_app: 'quit apps',
   show_desktop: 'show the desktop',
   battery: 'battery', disk_space: 'space', storage: 'space',
-  online: 'internet', memory: 'memory', cpu: 'cpu', os_info: 'system info', uptime: 'system info',
+  online: 'internet', memory: 'memory', cpu: 'cpu', optimize_check: 'computer health',
+  os_info: 'system info', uptime: 'system info',
 };
 // Answers to questions (said as "tell you about …"); the rest are things she does.
-const TELLS: ActionType[] = ['battery', 'disk_space', 'storage', 'online', 'memory', 'cpu', 'os_info', 'uptime', 'now_playing', 'audio_info'];
+const TELLS: ActionType[] = ['battery', 'disk_space', 'storage', 'online', 'memory', 'cpu', 'optimize_check', 'os_info', 'uptime', 'now_playing', 'audio_info'];
 
 const list = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
 
@@ -33,7 +34,7 @@ export function helpLine(flexibleRequests = true): string {
   const tells = [...new Set(TELLS.map((t) => HELP[t]))];
   return `i can ${list(does)}. ask me about your ${list(tells)} too. `
     + 'i keep reminders and notes, help plan projects with my local or cloud brain, revise plans, track quest steps, switch to a window you picked for a work session, run and end timed focus sessions, and we can play tag. '
-    + 'you can ask naturally, like “could you make it quieter?”, “get spotify going”, or “find the thing i downloaded yesterday”. '
+    + 'you can ask naturally, like “could you make it quieter?”, “get spotify going”, “check my computer for ways to speed it up”, or “find the thing i downloaded yesterday”. '
     + (flexibleRequests
       ? "if i need an important detail, i'll ask instead of guessing."
       : 'for more flexible requests, choose my local or cloud brain in Settings → Brain.');

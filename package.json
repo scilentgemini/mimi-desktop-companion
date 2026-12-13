@@ -90,7 +90,7 @@
       "extendInfo": {
         "LSUIElement": true,
         "NSMicrophoneUsageDescription": "Mimi listens for \"mimi\" and for what you say to her, only if you turn listening on.",
-        "NSAppleEventsUsageDescription": "Mimi can check playback and current track or video titles in Spotify, Music or a browser when you ask her, control music, switch dark mode, hide your windows and empty the trash."
+        "NSAppleEventsUsageDescription": "Mimi can check playback and current track or video titles in Spotify, Music or a browser when you ask her, control music, switch dark mode, review apps set to launch at login, hide your windows and empty the trash."
       }
     },
     "dmg": {
