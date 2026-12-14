@@ -388,6 +388,15 @@ async function openStorage() {
   return { ok: true };
 }
 
+async function openStartupSettings() {
+  const url = mac
+    ? 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension'
+    : win32 ? 'ms-settings:startupapps' : null;
+  if (!url) return nope('open startup settings');
+  await shell.openExternal(url);
+  return { ok: true };
+}
+
 // --- Quick answers -----------------------------------------------------------------------------------------------
 
 async function diskSpace() {
@@ -997,7 +1006,7 @@ export async function setAudioDevice(target) {
 // --- The list main's act() calls -----------------------------------------------------------------------------
 
 export const SYSTEM_ACTIONS = ['lock_screen', 'screen_off', 'sleep', 'dark_mode', 'light_mode', 'switch_theme', 'empty_trash', 'trash_count',
-  'quit_app', 'show_desktop', 'disk_space', 'storage', 'online', 'memory', 'cpu', 'optimize_check', 'os_info', 'uptime', 'music_reaction', 'now_playing'];
+  'quit_app', 'show_desktop', 'disk_space', 'storage', 'startup_settings', 'online', 'memory', 'cpu', 'optimize_check', 'os_info', 'uptime', 'music_reaction', 'now_playing'];
 
 /** `me`: her own app's name (never quit, hidden or counted); `restore`: bring her windows back (Windows). */
 export async function system(a, { me, keep, restore }) {
@@ -1013,6 +1022,7 @@ export async function system(a, { me, keep, restore }) {
     case 'quit_app': return quitApp(String(a.target ?? ''), me);
     case 'show_desktop': return showDesktop(keep, restore);
     case 'storage': return openStorage();
+    case 'startup_settings': return openStartupSettings();
     case 'disk_space': return diskSpace();
     case 'online': return online();
     case 'memory': return memory(me);

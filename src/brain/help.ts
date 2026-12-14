@@ -18,6 +18,7 @@ const HELP: Record<ActionType, string> = {
   empty_trash: 'empty the trash',
   quit_app: 'quit apps',
   show_desktop: 'show the desktop',
+  startup_settings: 'open startup settings',
   battery: 'battery', disk_space: 'space', storage: 'space',
   online: 'internet', memory: 'memory', cpu: 'cpu', optimize_check: 'computer health',
   os_info: 'system info', uptime: 'system info',
