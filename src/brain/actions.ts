@@ -2,8 +2,8 @@
 // website, search the web, find your files (list them; you click to open one: files.ts), control and identify music,
 // change the volume,
 // check the battery, and work the computer itself (lock, screen off, sleep, dark mode, empty the trash, quit an app,
-// show the desktop, open startup settings) or answer about it (free space, online, memory, CPU, startup apps,
-// OS/version and uptime), or react to music. Her computer optimization check is read-only: it reports possible
+// show the desktop, open display or startup settings) or answer about it (free space, online, memory, CPU, startup
+// apps, OS/version and uptime), or react to music. Her computer optimization check is read-only: it reports possible
 // improvements but changes nothing.
 // Never commands typed by you, messages or payments, and she never reads, changes or deletes a file (emptying the
 // trash is asked first, every time).
@@ -21,7 +21,7 @@ export const ACTION_TYPES = [
   'volume_up', 'volume_down', 'mute', 'battery', 'music_reaction', 'now_playing',
   'switch_speaker', 'switch_mic', 'switch_audio', 'audio_info',
   // The computer itself (electron/system.js): controls, then quick answers.
-  'lock_screen', 'screen_off', 'sleep', 'dark_mode', 'light_mode', 'switch_theme', 'empty_trash', 'quit_app', 'show_desktop', 'startup_settings',
+  'lock_screen', 'screen_off', 'sleep', 'dark_mode', 'light_mode', 'switch_theme', 'empty_trash', 'quit_app', 'show_desktop', 'display_settings', 'startup_settings',
   'storage', 'disk_space', 'online', 'memory', 'cpu', 'optimize_check', 'os_info', 'uptime',
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
@@ -199,6 +199,7 @@ function systemCommand(m: string, please: string): Action | null {
   const rules: [RegExp, ActionType][] = [
     [wholeMaybe(`(optimi[sz]e|speed up) ${device}|make ${device} (run )?faster|check ${device} for (?:ways to (?:optimi[sz]e|improve performance|speed it up)|things to optimize|things slowing it down|startup apps)|diagnose ${device}`), 'optimize_check'],
     [/ (?:how|what) can i (?:do to )?(?:optimi[sz]e|speed up) (?:my |our |the |this )?(?:computer|mac|macbook|laptop|pc|machine)\b| (?:how|what) can i (?:do to )?make (?:my |our |the |this )?(?:computer|mac|macbook|laptop|pc|machine) (?:run )?faster /, 'optimize_check'],
+    [whole(`(open|show( me)?|go to|take me to) (my |the )?(display|monitor|screen) settings`), 'display_settings'],
     [whole(`(open|show( me)?|go to|take me to|manage) (my |the )?(startup apps?|startup settings|login items?|apps that launch at login|apps that start at sign in)`), 'startup_settings'],
     // Controls: the whole message is the command, so "i forgot to lock my bike" is not one.
     [whole(`lock( it| up| ${device}| (my |the )?screen)?`), 'lock_screen'],
@@ -326,6 +327,7 @@ export function resultLine(a: Action, info: Info = {}): string {
     case 'quit_app': return `closed ${info.app ?? a.target}!`;
     case 'show_desktop': return "there's your desktop!";
     case 'storage': return 'opening storage settings: it shows what takes up the most.';
+    case 'display_settings': return 'opening display settings so you can adjust your displays there.';
     case 'startup_settings': return "opening startup settings so you can choose which apps launch when you sign in.";
     case 'disk_space': {
       const free = Number(info.free), total = Number(info.total);
@@ -442,6 +444,7 @@ export function askedFor(a: Action, message: string, recentMessages: string[] = 
     }
     case 'show_desktop': return directRequest && says(/\b(desktop|hide|minimi[sz]e|windows)\b/);
     case 'storage': case 'disk_space': return says(/\b(space|storage|disk|drive|full|ssd)\b/);
+    case 'display_settings': return directRequest && says(/\b(display|monitor|screen) settings\b/);
     case 'startup_settings':
       return directRequest && says(/\b(startup|login items?|launch at login|start at sign-in)\b/);
     case 'online': return says(/\b(online|offline|internet|wi-?fi|connected|connection|network)\b/);

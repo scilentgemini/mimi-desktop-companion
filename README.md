@@ -172,6 +172,7 @@ It's charming, but much less clever.
 | "quit spotify", "close zoom" | quits an open app the normal way (it can still ask you to save) |
 | "show me the desktop", "hide everything" | hides your windows (she stays) |
 | "how much space do i have?", "what's taking up space?" | free space on your disk; the second opens your system's Storage settings |
+| "open display settings", "show me monitor settings" | opens your system's Display settings; Mimi doesn't change anything there |
 | "open startup apps", "show me login items" | opens your system's Startup Apps / Login Items page; Mimi doesn't change anything there |
 | "am i online?", "how much memory is free?", "why is my mac so slow?" | answers from your computer: online and over Wi-Fi or a cable, free memory and its top three app users, processor load and its top three app users |
 | "optimize my computer", "check my PC for startup apps" | read-only check of disk, memory, CPU and apps set to launch at sign-in; gives suggestions but changes nothing |
