@@ -76,5 +76,12 @@ export function answerClock(message: string, now = new Date()): string | null {
   if (/^(mimi )?(whats|what is) (the date|todays date|the date today)( today)?( mimi)?$|^(mimi )?what day is (it|today)( today)?( mimi)?$/.test(m)) {
     return `it's ${day}!`;
   }
+  if (/^(mimi )?(hey |hi )?(mimi )?(what (day|date) (is|was) (tomorrow|yesterday)|whats (the )?(day|date) (tomorrow|yesterday)|what is (the )?(day|date) (tomorrow|yesterday)|whats (tomorrow|yesterday)s date|what is (tomorrow|yesterday)s date)( mimi)?$/.test(m)) {
+    const offset = /\btomorrow(?:s)?\b/.test(m) ? 1 : -1;
+    const relative = new Date(now);
+    relative.setDate(relative.getDate() + offset);
+    const date = relative.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }).toLowerCase();
+    return `it's ${date}!`;
+  }
   return null;
 }
