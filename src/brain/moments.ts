@@ -73,6 +73,16 @@ export function answerClock(message: string, now = new Date()): string | null {
   if (/^(mimi )?(hey |hi )?(mimi )?(what time is it|whats the time|what is the time|do you know (what time it is|the time)|time please|got the time)( now| right now)?( mimi)?$/.test(m)) {
     return `it's ${time}!`;
   }
+  const futureTime = m.match(/^(mimi )?what time (?:will it be|is it) in (\d{1,4}) (hours?|minutes?)( mimi)?$/);
+  if (futureTime) {
+    const amount = Number(futureTime[2]);
+    const minutes = amount * (futureTime[3].startsWith('hour') ? 60 : 1);
+    if (minutes <= 1440) {
+      const later = new Date(now);
+      later.setMinutes(later.getMinutes() + minutes);
+      return `it'll be ${later.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase()}.`;
+    }
+  }
   if (/^(mimi )?(whats|what is) (the date|todays date|the date today)( today)?( mimi)?$|^(mimi )?what day is (it|today)( today)?( mimi)?$/.test(m)) {
     return `it's ${day}!`;
   }
